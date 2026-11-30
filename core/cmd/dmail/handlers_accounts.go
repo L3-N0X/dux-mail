@@ -312,9 +312,17 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		if err := d.db.Account.DeleteOneID(id).Exec(ctx); err != nil {
 			return nil, err
 		}
-		for _, key := range []string{keyring.KeyOAuthToken, keyring.KeyOAuthClient, keyring.KeyIMAPPassword, keyring.KeySMTPPassword} {
+		for _, key := range []string{
+			keyring.KeyOAuthToken,
+			keyring.KeyOAuthClient,
+			keyring.KeyAgentOAuthToken,
+			keyring.KeyAgentOAuthClient,
+			keyring.KeyIMAPPassword,
+			keyring.KeySMTPPassword,
+		} {
 			_ = keyring.Delete(idStr, key)
 		}
+		_ = oauth.DeleteAgentAccount(idStr)
 		d.requestReload()
 		d.bus.Publish("accounts.changed", map[string]any{"accountId": idStr})
 		return "ok", nil

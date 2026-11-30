@@ -57,6 +57,13 @@ func (s *Server) labelAccountID(ctx context.Context, ref string) (string, error)
 }
 
 func (s *Server) listLabels(ctx context.Context, acctID string, refresh bool) ([]models.LabelView, error) {
+	if s.gmailBackend == GmailBackendLegacy {
+		return s.listLabelsDaemon(ctx, acctID, refresh)
+	}
+	return s.listLabelsFederated(ctx, acctID, refresh)
+}
+
+func (s *Server) listLabelsDaemon(ctx context.Context, acctID string, refresh bool) ([]models.LabelView, error) {
 	if !refresh && s.cacheTTL > 0 {
 		s.cacheMu.Lock()
 		entry, ok := s.labelsCache[acctID]
@@ -206,26 +213,14 @@ func (s *Server) labelTools() []toolSpec {
 			Name:        "label_threads",
 			Description: "Add and/or remove labels (names or IDs from list_labels) on threads. A label name is resolved in each thread's own account; accounts without that label are skipped. System labels (INBOX, STARRED, ...) are not labels here; use archive_threads, star_threads and friends.",
 			InputSchema: schemaObj(map[string]any{
-				"threadIds": propIntArray("Numeric local thread IDs from list_threads or search_mail."),
+				"threadIds": propThreadIDArray("Thread IDs from list_threads or search_mail ('gm:<email>:<id>' for Gmail, numeric ID for daemon accounts)."),
+				"account":   propStr("Optional Gmail account email or UUID when passing bare provider threadIds."),
 				"add":       propStrArray("Label names or IDs to add."),
 				"remove":    propStrArray("Label names or IDs to remove."),
 			}, "threadIds"),
 			Annotations: triageAnn,
 			minMode:     ModeDraft,
-			handler: func(ctx context.Context, args map[string]any) (any, error) {
-				ids, err := intSliceArg(args, "threadIds")
-				if err != nil {
-					return nil, err
-				}
-				add, remove := stringSliceArg(args, "add"), stringSliceArg(args, "remove")
-				if len(add) == 0 && len(remove) == 0 {
-					return nil, fmt.Errorf("provide at least one label in 'add' or 'remove'")
-				}
-				if _, err := s.invoker.Call(ctx, "ops.label", map[string]any{"ids": ids, "add": add, "remove": remove}); err != nil {
-					return nil, err
-				}
-				return map[string]any{"status": "queued", "threadIds": ids, "add": add, "remove": remove}, nil
-			},
+			handler:     s.labelThreadsFederated,
 		},
 		{
 			Name:        "create_label",
@@ -238,102 +233,33 @@ func (s *Server) labelTools() []toolSpec {
 			}, "name"),
 			Annotations: manageAnn,
 			minMode:     ModeFull,
-			handler: func(ctx context.Context, args map[string]any) (any, error) {
-				name := strArg(args, "name")
-				if name == "" {
-					return nil, fmt.Errorf("'name' is required")
-				}
-				acctID, err := s.labelAccountID(ctx, strArg(args, "account"))
-				if err != nil {
-					return nil, err
-				}
-				params := map[string]any{"account": acctID, "name": name}
-				if bg, text := strArg(args, "colorBg"), strArg(args, "colorText"); bg != "" || text != "" {
-					params["colorBg"], params["colorText"] = bg, text
-				}
-				var created models.LabelView
-				if err := s.callJSON(ctx, "labels.create", params, &created); err != nil {
-					return nil, err
-				}
-				s.invalidateLabelsCache()
-				return map[string]any{"status": "created", "label": created}, nil
-			},
+			handler:     s.createLabelFederated,
 		},
 		{
 			Name:        "update_label",
-			Description: "Rename or recolor a user label (Gmail). Renaming does not rename child labels. Set removeColor to clear the color.",
+			Description: "Rename or recolor a user label (Gmail). Renaming does not rename child labels. Note: removeColor is only supported on legacy daemon mode, not official gmailmcp.",
 			InputSchema: schemaObj(map[string]any{
 				"label":       propStr("Label name or ID to change."),
 				"account":     propStr("Optional account email address or UUID (needed when the name exists in several accounts)."),
 				"name":        propStr("New name."),
 				"colorBg":     propStr("New background color, #rrggbb from the Gmail palette."),
 				"colorText":   propStr("New text color, #rrggbb from the Gmail palette (required with colorBg)."),
-				"removeColor": propBool("Remove the label color."),
+				"removeColor": propBool("Remove the label color (daemon/legacy mode only)."),
 			}, "label"),
 			Annotations: manageAnn,
 			minMode:     ModeFull,
-			handler: func(ctx context.Context, args map[string]any) (any, error) {
-				acctID, err := s.resolveAccountID(ctx, strArg(args, "account"))
-				if err != nil {
-					return nil, err
-				}
-				l, err := s.findLabel(ctx, strArg(args, "label"), acctID)
-				if err != nil {
-					return nil, err
-				}
-				params := map[string]any{"account": l.AccountID, "id": l.ID}
-				changes := 0
-				if name := strArg(args, "name"); name != "" {
-					params["name"] = name
-					changes++
-				}
-				bg, text := strArg(args, "colorBg"), strArg(args, "colorText")
-				switch {
-				case boolArg(args, "removeColor", false):
-					params["colorBg"] = "none"
-					changes++
-				case bg != "" || text != "":
-					if bg == "" || text == "" {
-						return nil, fmt.Errorf("'colorBg' and 'colorText' must be given together")
-					}
-					params["colorBg"], params["colorText"] = bg, text
-					changes++
-				}
-				if changes == 0 {
-					return nil, fmt.Errorf("nothing to change: pass 'name', 'colorBg' + 'colorText', or 'removeColor'")
-				}
-				var updated models.LabelView
-				if err := s.callJSON(ctx, "labels.update", params, &updated); err != nil {
-					return nil, err
-				}
-				s.invalidateLabelsCache()
-				return map[string]any{"status": "updated", "label": updated}, nil
-			},
+			handler:     s.updateLabelFederated,
 		},
 		{
 			Name:        "delete_label",
-			Description: "Delete a user label (Gmail). IRREVERSIBLE: the label is removed from every thread that carries it and cannot be restored. Mail is NOT deleted; threads stay where they are.",
+			Description: "Delete a user label (legacy daemon mode only; not yet exposed on official Gmail MCP). IRREVERSIBLE: the label is removed from every thread that carries it and cannot be restored. Mail is NOT deleted; threads stay where they are.",
 			InputSchema: schemaObj(map[string]any{
 				"label":   propStr("Label name or ID to delete."),
 				"account": propStr("Optional account email address or UUID (needed when the name exists in several accounts)."),
 			}, "label"),
 			Annotations: deleteAnn,
 			minMode:     ModeFull,
-			handler: func(ctx context.Context, args map[string]any) (any, error) {
-				acctID, err := s.resolveAccountID(ctx, strArg(args, "account"))
-				if err != nil {
-					return nil, err
-				}
-				l, err := s.findLabel(ctx, strArg(args, "label"), acctID)
-				if err != nil {
-					return nil, err
-				}
-				if _, err := s.invoker.Call(ctx, "labels.delete", map[string]any{"account": l.AccountID, "id": l.ID}); err != nil {
-					return nil, err
-				}
-				s.invalidateLabelsCache()
-				return map[string]any{"status": "deleted", "label": l.Name, "labelId": l.ID, "accountId": l.AccountID}, nil
-			},
+			handler:     s.deleteLabelFederated,
 		},
 	}
 }

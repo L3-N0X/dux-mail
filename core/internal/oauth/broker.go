@@ -30,6 +30,9 @@ type Endpoints struct {
 var (
 	// GoogleEndpoints is the Gmail desktop client (has a pseudo-secret).
 	GoogleEndpoints = Endpoints{Endpoint: google.Endpoint, Scopes: GmailScopes}
+	// GoogleAgentEndpoints targets the official Google Workspace Gmail MCP
+	// gateway with an AI-agent OAuth client.
+	GoogleAgentEndpoints = Endpoints{Endpoint: google.Endpoint, Scopes: GmailMCPScopes}
 	// MicrosoftEndpoints is the Graph public client (tenant "common"
 	// covers personal + organizational accounts; no client secret —
 	// PKCE carries the proof). offline_access yields the refresh token.
@@ -70,6 +73,16 @@ func NewBrokerFor(ep Endpoints, clientID, clientSecret, bindAddr string) *Broker
 	}
 }
 
+// NewAgentBroker constructs an OAuth Broker targeting Google's AI-agent scopes
+// for the official Google Workspace MCP server.
+func NewAgentBroker(clientID, clientSecret, bindAddr string, scopes []string) *Broker {
+	ep := GoogleAgentEndpoints
+	if len(scopes) > 0 {
+		ep.Scopes = append([]string(nil), scopes...)
+	}
+	return NewBrokerFor(ep, clientID, clientSecret, bindAddr)
+}
+
 func (b *Broker) config(redirectURL string) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     b.clientID,
@@ -89,6 +102,20 @@ func (b *Broker) Authorize(ctx context.Context) (*oauth2.Token, error) {
 	if err := b.openURL(flow.AuthURL()); err != nil {
 		flow.Close()
 		return nil, fmt.Errorf("oauth: cannot open browser (visit manually: %s): %w", flow.AuthURL(), err)
+	}
+	return flow.Wait(ctx)
+}
+
+// AuthorizeNoBrowser runs the loopback OAuth flow without spawning a local
+// browser, invoking onURL so SSH or headless users can open the consent URL
+// from another machine.
+func (b *Broker) AuthorizeNoBrowser(ctx context.Context, onURL func(url string)) (*oauth2.Token, error) {
+	flow, err := b.StartFlow()
+	if err != nil {
+		return nil, err
+	}
+	if onURL != nil {
+		onURL(flow.AuthURL())
 	}
 	return flow.Wait(ctx)
 }
@@ -196,6 +223,18 @@ func (b *Broker) tokenSource(ctx context.Context, accountID string) (*persisting
 	return &persistingSource{
 		ctx: ctx, cfg: cfg, base: cfg.TokenSource(ctx, tok), current: tok,
 		last: *tok, save: func(t *oauth2.Token) error { return SaveToken(accountID, t) },
+	}, nil
+}
+
+func (b *Broker) agentTokenSource(ctx context.Context, accountID string) (*persistingSource, error) {
+	tok, err := LoadAgentToken(accountID)
+	if err != nil {
+		return nil, err
+	}
+	cfg := b.config("")
+	return &persistingSource{
+		ctx: ctx, cfg: cfg, base: cfg.TokenSource(ctx, tok), current: tok,
+		last: *tok, save: func(t *oauth2.Token) error { return SaveAgentToken(accountID, t) },
 	}, nil
 }
 

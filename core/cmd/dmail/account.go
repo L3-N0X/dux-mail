@@ -397,9 +397,17 @@ func runAccountRemove(id string) error {
 		if err := db.Account.DeleteOneID(uid).Exec(ctx); err != nil {
 			return err
 		}
-		for _, key := range []string{keyring.KeyOAuthToken, keyring.KeyOAuthClient, keyring.KeyIMAPPassword, keyring.KeySMTPPassword} {
+		for _, key := range []string{
+			keyring.KeyOAuthToken,
+			keyring.KeyOAuthClient,
+			keyring.KeyAgentOAuthToken,
+			keyring.KeyAgentOAuthClient,
+			keyring.KeyIMAPPassword,
+			keyring.KeySMTPPassword,
+		} {
 			_ = keyring.Delete(id, key)
 		}
+		_ = oauth.DeleteAgentAccount(id)
 		fmt.Println(i18n.T("Account removed (the remote mailbox is untouched)."))
 		notifyDaemonReload()
 		return nil

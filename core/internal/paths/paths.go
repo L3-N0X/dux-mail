@@ -121,3 +121,7 @@ func AttachmentsCacheDir() string { return filepath.Join(CacheDir(), "attachment
 // OAuthClientsPath stores reusable desktop OAuth client IDs/secrets when the
 // desktop keyring is locked or unavailable (0600 permissions).
 func OAuthClientsPath() string { return filepath.Join(DataDir(), "oauth-clients.json") }
+
+// MCPTokensPath stores AI-agent OAuth metadata and 0600 headless token
+// fallbacks for official Google Workspace MCP gateways.
+func MCPTokensPath() string { return filepath.Join(DataDir(), "mcp-agent-tokens.json") }

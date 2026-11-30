@@ -17,9 +17,11 @@ type Config struct {
 	// Google OAuth client. The user supplies their own client ID/secret
 	// (see docs/gmail-setup.md); these are NOT secrets in the OAuth
 	// desktop-app model, but tokens obtained with them are (→ keyring).
-	GoogleClientID     string `env:"DMAIL_GOOGLE_CLIENT_ID"`
-	GoogleClientSecret string `env:"DMAIL_GOOGLE_CLIENT_SECRET"`
-	MicrosoftClientID  string `env:"DMAIL_MICROSOFT_CLIENT_ID"`
+	GoogleClientID          string `env:"DMAIL_GOOGLE_CLIENT_ID"`
+	GoogleClientSecret      string `env:"DMAIL_GOOGLE_CLIENT_SECRET"`
+	GoogleAgentClientID     string `env:"DMAIL_GOOGLE_AGENT_CLIENT_ID"`
+	GoogleAgentClientSecret string `env:"DMAIL_GOOGLE_AGENT_CLIENT_SECRET"`
+	MicrosoftClientID       string `env:"DMAIL_MICROSOFT_CLIENT_ID"`
 	DisableHTTP        bool   `env:"DMAIL_DISABLE_HTTP"`
 	DisableIPC         bool   `env:"DMAIL_DISABLE_IPC"`
 	LogLevel           string `env:"DMAIL_LOG_LEVEL" envDefault:"info"`

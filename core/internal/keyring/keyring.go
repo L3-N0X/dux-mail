@@ -24,10 +24,12 @@ const (
 
 // Well-known secret keys per account.
 const (
-	KeyOAuthToken   = "oauth-token"   // JSON-serialized oauth2.Token
-	KeyOAuthClient  = "oauth-client"  // JSON {clientId, clientSecret} of the user's own OAuth app
-	KeyIMAPPassword = "imap-password" // password or app-password
-	KeySMTPPassword = "smtp-password" // only if different from IMAP
+	KeyOAuthToken       = "oauth-token"        // JSON-serialized oauth2.Token
+	KeyOAuthClient      = "oauth-client"       // JSON {clientId, clientSecret} of the user's own OAuth app
+	KeyAgentOAuthToken  = "oauth-agent-token"  // JSON-serialized oauth2.Token for Google MCP AI-agent client
+	KeyAgentOAuthClient = "oauth-agent-client" // JSON {clientId, clientSecret} for AI-agent OAuth app
+	KeyIMAPPassword     = "imap-password"      // password or app-password
+	KeySMTPPassword     = "smtp-password"      // only if different from IMAP
 )
 
 var (

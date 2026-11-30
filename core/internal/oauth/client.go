@@ -15,13 +15,27 @@ func (b *Broker) Client(ctx context.Context, accountID string) (*http.Client, er
 	if err != nil {
 		return nil, err
 	}
+	return httpClientForSource(ctx, source), nil
+}
+
+// AgentClient returns an HTTP client backed by the account's dedicated AI-agent
+// OAuth token and persistent refresh loop, isolated from the human REST token.
+func (b *Broker) AgentClient(ctx context.Context, accountID string) (*http.Client, error) {
+	source, err := b.agentTokenSource(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return httpClientForSource(ctx, source), nil
+}
+
+func httpClientForSource(ctx context.Context, source *persistingSource) *http.Client {
 	client := *oauth2.NewClient(ctx, nil)
 	base := client.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
 	client.Transport = &refreshTransport{source: source, base: base}
-	return &client, nil
+	return &client
 }
 
 type refreshTransport struct {

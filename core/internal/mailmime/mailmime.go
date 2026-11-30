@@ -161,6 +161,26 @@ func stripMarkdownLinksForPlain(body string) string {
 	})
 }
 
+// ResolveOutgoingBodies builds the plain-text and sanitized HTML body pair
+// from plain text, Markdown, or explicit HTML input.
+func ResolveOutgoingBodies(body, htmlBody, format string) (plainText, htmlDoc string, isMultipart bool) {
+	return resolveOutgoingBodies(body, htmlBody, format)
+}
+
+// ReadAttachmentFile resolves a local attachment path (supporting ~ and file://)
+// and returns its clean filename, detected MIME type, and raw bytes.
+func ReadAttachmentFile(path string) (filename, mimeType string, data []byte, err error) {
+	cleanPath := strings.TrimPrefix(strings.TrimSpace(path), "file://")
+	if cleanPath == "~" || strings.HasPrefix(cleanPath, "~/") {
+		home, herr := os.UserHomeDir()
+		if herr != nil {
+			return "", "", nil, herr
+		}
+		cleanPath = filepath.Join(home, strings.TrimPrefix(cleanPath[1:], "/"))
+	}
+	return resolveAttachment(provider.AttachmentFile{Path: cleanPath})
+}
+
 func resolveOutgoingBodies(body, htmlBody, format string) (plainText, htmlDoc string, isMultipart bool) {
 	fmtMode := strings.ToLower(strings.TrimSpace(format))
 	if fmtMode == "html" && strings.TrimSpace(htmlBody) == "" && strings.TrimSpace(body) != "" {

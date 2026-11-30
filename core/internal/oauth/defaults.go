@@ -16,9 +16,11 @@ import (
 // Compile-time OAuth client defaults, optionally injected via -ldflags -X
 // (matching dankcalendar's build-time credential mechanism).
 var (
-	builtinGoogleClientID     string
-	builtinGoogleClientSecret string
-	builtinMicrosoftClientID  string
+	builtinGoogleClientID          string
+	builtinGoogleClientSecret      string
+	builtinGoogleAgentClientID     string
+	builtinGoogleAgentClientSecret string
+	builtinMicrosoftClientID       string
 )
 
 var (
@@ -39,6 +41,14 @@ func BuiltinGoogleCredentials() ClientCreds {
 	}
 }
 
+// BuiltinGoogleAgentCredentials returns compile-time Google AI-agent OAuth credentials, if set.
+func BuiltinGoogleAgentCredentials() ClientCreds {
+	return ClientCreds{
+		ClientID:     strings.TrimSpace(builtinGoogleAgentClientID),
+		ClientSecret: strings.TrimSpace(builtinGoogleAgentClientSecret),
+	}
+}
+
 // BuiltinMicrosoftCredentials returns compile-time Microsoft OAuth public client credentials, if set.
 func BuiltinMicrosoftCredentials() ClientCreds {
 	return ClientCreds{
@@ -50,6 +60,8 @@ func normalizeProviderKey(provider string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "google", "gmail":
 		return "google", nil
+	case "google-agent", "gmail-agent", "google-mcp", "gmail-mcp":
+		return "google-agent", nil
 	case "microsoft", "outlook", "office365":
 		return "microsoft", nil
 	default:
@@ -70,7 +82,7 @@ func SaveDefaultClientCreds(provider string, creds ClientCreds) error {
 	if creds.ClientID == "" {
 		return errors.New("oauth client ID is required")
 	}
-	if key == "google" && creds.ClientSecret == "" {
+	if (key == "google" || key == "google-agent") && creds.ClientSecret == "" {
 		return errors.New("google oauth client secret is required")
 	}
 
@@ -210,4 +222,53 @@ func ResolveMicrosoftClient(explicitID, envID string, accountIDs ...string) (Cli
 		return b, nil
 	}
 	return ClientCreds{}, errors.New("Microsoft OAuth client ID is not configured; run 'dmail account setup microsoft --client-id <id>' or use the in-app setup guide")
+}
+
+// ResolveGoogleAgentClient resolves Google AI-agent OAuth credentials used for
+// official Workspace MCP endpoints (`gmailmcp.googleapis.com`). It deliberately
+// NEVER falls back to the human desktop client ("google"): Google requires a
+// dedicated OAuth client flagged "Use this client for an AI-powered agent".
+func ResolveGoogleAgentClient(explicit ClientCreds, envID, envSecret string, accountIDs ...string) (ClientCreds, error) {
+	if strings.TrimSpace(explicit.ClientID) != "" && strings.TrimSpace(explicit.ClientSecret) != "" {
+		return ClientCreds{
+			ClientID:     strings.TrimSpace(explicit.ClientID),
+			ClientSecret: strings.TrimSpace(explicit.ClientSecret),
+		}, nil
+	}
+	if def, err := LoadDefaultClientCreds("google-agent"); err == nil && def.ClientID != "" && def.ClientSecret != "" {
+		return def, nil
+	}
+	for _, id := range accountIDs {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		if c, err := LoadAgentClientCreds(id); err == nil && c.ClientID != "" && c.ClientSecret != "" {
+			return c, nil
+		}
+	}
+	if strings.TrimSpace(envID) != "" && strings.TrimSpace(envSecret) != "" {
+		return ClientCreds{
+			ClientID:     strings.TrimSpace(envID),
+			ClientSecret: strings.TrimSpace(envSecret),
+		}, nil
+	}
+	if b := BuiltinGoogleAgentCredentials(); b.ClientID != "" && b.ClientSecret != "" {
+		return b, nil
+	}
+	return ClientCreds{}, errors.New("Google AI-agent OAuth client credentials are not configured; run 'dmail mcp auth guide' and 'dmail mcp auth setup --client-json <file>'")
+}
+
+// CheckSeparateAgentClient rejects reusing the human desktop OAuth client ID
+// for AI-agent MCP requests.
+func CheckSeparateAgentClient(agent ClientCreds) error {
+	id := strings.TrimSpace(agent.ClientID)
+	if id == "" {
+		return nil
+	}
+	if human, err := LoadDefaultClientCreds("google"); err == nil && strings.TrimSpace(human.ClientID) != "" {
+		if strings.EqualFold(strings.TrimSpace(human.ClientID), id) {
+			return errors.New("this client ID matches the desktop REST client; create a second OAuth client in Google Auth Platform with \"Use this client for an AI-powered agent\" enabled")
+		}
+	}
+	return nil
 }
