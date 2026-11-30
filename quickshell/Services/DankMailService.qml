@@ -641,12 +641,23 @@ Singleton {
                     root.archiveWarning = warning;
                     root.archiveUnsupported = unsupported;
                     if (warning) root.log.warn("threads.fetch (history):", warning);
-                }, () => root.refreshThreads());
+                }, () => root.refreshThreads(), { ttlMs: 5 * 60 * 1000 });
         return _archiveHistory;
     }
 
-    function resetArchiveHistory() {
-        archiveHistoryController().reset(filterAccount, connected && (filterArchived || filterLabel === "SENT" || filterLabelName !== ""));
+    function archiveViewKey() {
+        if (filterLabelName !== "")
+            return "label:" + filterLabelName;
+        if (filterLabel === "SENT")
+            return "sent";
+        if (filterArchived)
+            return "archived";
+        return "";
+    }
+
+    function resetArchiveHistory(force) {
+        const viewKey = archiveViewKey();
+        archiveHistoryController().reset(filterAccount, connected && viewKey !== "", viewKey, !!force);
     }
 
     function loadArchiveHistory() {
@@ -893,7 +904,7 @@ Singleton {
         sendRequest("system.sync", params, resp => {
             if (resp.error)
                 log.warn("system.sync (full):", resp.error);
-            resetArchiveHistory();
+            resetArchiveHistory(true);
             refreshAccounts();
             refreshThreads();
             reloadCurrentThread();
@@ -1048,7 +1059,7 @@ Singleton {
         sendRequest("system.sync", {}, resp => {
             if (resp.error)
                 log.warn("system.sync:", resp.error);
-            resetArchiveHistory();
+            resetArchiveHistory(true);
             refreshAccounts();
         });
     }

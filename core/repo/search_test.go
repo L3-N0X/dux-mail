@@ -217,3 +217,84 @@ func BenchmarkThreadSearch(b *testing.B) {
 		}
 	})
 }
+
+func TestSearchMultiWordUTF8AndOperators(t *testing.T) {
+	ctx := context.Background()
+	c := searchDB(t)
+	r := New(c)
+	a := c.Account.Create().SetType("gmail").SetEmail("test@example.org").SaveX(ctx)
+
+	th1, err := c.Thread.Create().SetAccount(a).SetProviderThreadID("t1").
+		SetSubject("INFORMACIÓN de factura").
+		SetSnippet("Factura mensual").
+		SetHasAttachments(true).
+		SetUnread(true).
+		SetStarred(true).
+		SetLastMessageAt(time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)).
+		Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Message.Create().SetThread(th1).SetProviderMessageID("m1").
+		SetFrom("Administración UDG <admin@udg.mx>").
+		SetTo([]string{"Rubén <ruben@example.org>"}).
+		SetBodyText("Adjuntamos documentación de Ñandú, màxima ångström").
+		SetDate(time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)).
+		SetIsSent(true).
+		Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	th2, err := c.Thread.Create().SetAccount(a).SetProviderThreadID("t2").
+		SetSubject("Recordatorio").
+		SetSnippet("Sin adjuntos").
+		SetUnread(false).
+		SetLastMessageAt(time.Date(2026, 10, 10, 9, 0, 0, 0, time.Local)).
+		Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Message.Create().SetThread(th2).SetProviderMessageID("m2").
+		SetFrom("Otro <otro@example.com>").
+		SetBodyText("Solo UDG sin comprobante").
+		SetDate(time.Date(2026, 10, 10, 9, 0, 0, 0, time.Local)).
+		Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name  string
+		query string
+		want  []int
+	}{
+		{"multi-word AND across fields", "udg factura", []int{th1.ID}},
+		{"quoted phrase", `"factura mensual"`, []int{th1.ID}},
+		{"utf8 uppercase in db", "información", []int{th1.ID}},
+		{"utf8 uppercase query", "INFORMACIÓN", []int{th1.ID}},
+		{"utf8 enye", "ñandú", []int{th1.ID}},
+		{"utf8 a-grave continuation 0xA0", "Màxima", []int{th1.ID}},
+		{"utf8 A-ring continuation 0x85", "Ångström", []int{th1.ID}},
+		{"utf8 quoted operator", `from:"Administración UDG"`, []int{th1.ID}},
+		{"from operator", "from:udg.mx", []int{th1.ID}},
+		{"to operator", "to:ruben@example.org", []int{th1.ID}},
+		{"subject operator", "subject:información", []int{th1.ID}},
+		{"has attachment", "has:attachment", []int{th1.ID}},
+		{"is unread", "is:unread", []int{th1.ID}},
+		{"is read", "is:read", []int{th2.ID}},
+		{"is starred", "is:starred", []int{th1.ID}},
+		{"since date", "since:2026-11-01", []int{th1.ID}},
+		{"before date", "before:2026-11-01", []int{th2.ID}},
+		{"combined operators", "from:udg is:unread has:attachment since:2026-11-01 before:2026-12-01 factura", []int{th1.ID}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := r.ListThreads(ctx, ThreadFilter{Query: tc.query, Limit: 50})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(resultIDs(got), tc.want) {
+				t.Fatalf("query %q: got %v, want %v", tc.query, resultIDs(got), tc.want)
+			}
+		})
+	}
+}

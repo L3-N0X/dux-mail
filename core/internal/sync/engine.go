@@ -50,6 +50,10 @@ type Engine struct {
 	// complete sync pass of an account (never for checkpoints). It must not
 	// block: the daemon uses it to refresh the label catalog in the background.
 	OnSynced func(accountID uuid.UUID)
+
+	// IsIdle, when set before Run, reports whether the user has been inactive
+	// so background polling can slow down cleanly between interactive checks.
+	IsIdle func() bool
 }
 
 func NewEngine(db *ent.Client, b *bus.Bus, q *Queue, reg Registry, sched *Scheduler, set *settings.Store) *Engine {
@@ -143,17 +147,22 @@ func (e *Engine) SyncAll(ctx context.Context, full bool) error {
 
 // accountInterval resolves the effective poll cadence: a per-account
 // Config["pollSeconds"] override wins, else the global PollSeconds from
-// settings, else the built-in default.
+// settings, else the built-in default. When IsIdle reports true, the cadence
+// stretches up to 3-5 minutes without ever shortening a longer user setting.
 func (e *Engine) accountInterval(a *ent.Account) time.Duration {
+	base := DefaultPollInterval
 	if secs, ok := a.Config["pollSeconds"].(float64); ok && secs >= float64(settings.MinPollSeconds) {
-		return time.Duration(secs) * time.Second
-	}
-	if e.settings != nil {
+		base = time.Duration(secs) * time.Second
+	} else if e.settings != nil {
 		if secs := e.settings.Get().PollSeconds; secs >= settings.MinPollSeconds {
-			return time.Duration(secs) * time.Second
+			base = time.Duration(secs) * time.Second
 		}
 	}
-	return DefaultPollInterval
+	if e.IsIdle != nil && e.IsIdle() {
+		idle := min(max(base*3, 3*time.Minute), 5*time.Minute)
+		return max(base, idle)
+	}
+	return base
 }
 
 // SyncAccount performs one provider sync + reconcile pass. Also invoked

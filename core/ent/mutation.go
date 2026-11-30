@@ -5778,6 +5778,8 @@ type ThreadMutation struct {
 	message_count      *int
 	addmessage_count   *int
 	has_attachments    *bool
+	last_sender        *string
+	last_sent_at       *time.Time
 	clearedFields      map[string]struct{}
 	account            *uuid.UUID
 	clearedaccount     bool
@@ -6431,6 +6433,91 @@ func (m *ThreadMutation) ResetHasAttachments() {
 	m.has_attachments = nil
 }
 
+// SetLastSender sets the "last_sender" field.
+func (m *ThreadMutation) SetLastSender(s string) {
+	m.last_sender = &s
+}
+
+// LastSender returns the value of the "last_sender" field in the mutation.
+func (m *ThreadMutation) LastSender() (r string, exists bool) {
+	v := m.last_sender
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSender returns the old "last_sender" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldLastSender(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSender is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSender requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSender: %w", err)
+	}
+	return oldValue.LastSender, nil
+}
+
+// ResetLastSender resets all changes to the "last_sender" field.
+func (m *ThreadMutation) ResetLastSender() {
+	m.last_sender = nil
+}
+
+// SetLastSentAt sets the "last_sent_at" field.
+func (m *ThreadMutation) SetLastSentAt(t time.Time) {
+	m.last_sent_at = &t
+}
+
+// LastSentAt returns the value of the "last_sent_at" field in the mutation.
+func (m *ThreadMutation) LastSentAt() (r time.Time, exists bool) {
+	v := m.last_sent_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastSentAt returns the old "last_sent_at" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldLastSentAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastSentAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastSentAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastSentAt: %w", err)
+	}
+	return oldValue.LastSentAt, nil
+}
+
+// ClearLastSentAt clears the value of the "last_sent_at" field.
+func (m *ThreadMutation) ClearLastSentAt() {
+	m.last_sent_at = nil
+	m.clearedFields[thread.FieldLastSentAt] = struct{}{}
+}
+
+// LastSentAtCleared returns if the "last_sent_at" field was cleared in this mutation.
+func (m *ThreadMutation) LastSentAtCleared() bool {
+	_, ok := m.clearedFields[thread.FieldLastSentAt]
+	return ok
+}
+
+// ResetLastSentAt resets all changes to the "last_sent_at" field.
+func (m *ThreadMutation) ResetLastSentAt() {
+	m.last_sent_at = nil
+	delete(m.clearedFields, thread.FieldLastSentAt)
+}
+
 // SetAccountID sets the "account" edge to the Account entity by id.
 func (m *ThreadMutation) SetAccountID(id uuid.UUID) {
 	m.account = &id
@@ -6558,7 +6645,7 @@ func (m *ThreadMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ThreadMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 15)
 	if m.provider_thread_id != nil {
 		fields = append(fields, thread.FieldProviderThreadID)
 	}
@@ -6598,6 +6685,12 @@ func (m *ThreadMutation) Fields() []string {
 	if m.has_attachments != nil {
 		fields = append(fields, thread.FieldHasAttachments)
 	}
+	if m.last_sender != nil {
+		fields = append(fields, thread.FieldLastSender)
+	}
+	if m.last_sent_at != nil {
+		fields = append(fields, thread.FieldLastSentAt)
+	}
 	return fields
 }
 
@@ -6632,6 +6725,10 @@ func (m *ThreadMutation) Field(name string) (ent.Value, bool) {
 		return m.MessageCount()
 	case thread.FieldHasAttachments:
 		return m.HasAttachments()
+	case thread.FieldLastSender:
+		return m.LastSender()
+	case thread.FieldLastSentAt:
+		return m.LastSentAt()
 	}
 	return nil, false
 }
@@ -6667,6 +6764,10 @@ func (m *ThreadMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldMessageCount(ctx)
 	case thread.FieldHasAttachments:
 		return m.OldHasAttachments(ctx)
+	case thread.FieldLastSender:
+		return m.OldLastSender(ctx)
+	case thread.FieldLastSentAt:
+		return m.OldLastSentAt(ctx)
 	}
 	return nil, fmt.Errorf("unknown Thread field %s", name)
 }
@@ -6767,6 +6868,20 @@ func (m *ThreadMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetHasAttachments(v)
 		return nil
+	case thread.FieldLastSender:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSender(v)
+		return nil
+	case thread.FieldLastSentAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastSentAt(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Thread field %s", name)
 }
@@ -6818,6 +6933,9 @@ func (m *ThreadMutation) ClearedFields() []string {
 	if m.FieldCleared(thread.FieldSnoozedUntil) {
 		fields = append(fields, thread.FieldSnoozedUntil)
 	}
+	if m.FieldCleared(thread.FieldLastSentAt) {
+		fields = append(fields, thread.FieldLastSentAt)
+	}
 	return fields
 }
 
@@ -6837,6 +6955,9 @@ func (m *ThreadMutation) ClearField(name string) error {
 		return nil
 	case thread.FieldSnoozedUntil:
 		m.ClearSnoozedUntil()
+		return nil
+	case thread.FieldLastSentAt:
+		m.ClearLastSentAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Thread nullable field %s", name)
@@ -6884,6 +7005,12 @@ func (m *ThreadMutation) ResetField(name string) error {
 		return nil
 	case thread.FieldHasAttachments:
 		m.ResetHasAttachments()
+		return nil
+	case thread.FieldLastSender:
+		m.ResetLastSender()
+		return nil
+	case thread.FieldLastSentAt:
+		m.ResetLastSentAt()
 		return nil
 	}
 	return fmt.Errorf("unknown Thread field %s", name)

@@ -11,7 +11,9 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/arqueon/dux-mail/core/errdefs"
 	"github.com/arqueon/dux-mail/core/internal/provider"
@@ -38,7 +40,14 @@ type sentCall struct {
 	raw      []byte
 }
 
+type batchModifyCall struct {
+	messageIDs []string
+	add        []string
+	remove     []string
+}
+
 type fakeAPI struct {
+	mu    sync.Mutex
 	calls []string
 
 	profileEmail string
@@ -56,8 +65,10 @@ type fakeAPI struct {
 
 	msgMeta map[string]*gmailv1.Message
 
-	modifies  []modifyCall
-	modifyErr error
+	modifies      []modifyCall
+	modifyErr     error
+	batchModifies []batchModifyCall
+	batchErr      error
 
 	sent    []sentCall
 	sendErr error
@@ -75,7 +86,13 @@ type fakeAPI struct {
 	labelDeleted []string
 }
 
-func (f *fakeAPI) record(name string) { f.calls = append(f.calls, name) }
+func (f *fakeAPI) recordLocked(name string) { f.calls = append(f.calls, name) }
+
+func (f *fakeAPI) record(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, name)
+}
 
 func pageIndex(t *testing.T, token string) int {
 	t.Helper()
@@ -90,7 +107,9 @@ func pageIndex(t *testing.T, token string) int {
 }
 
 func (f *fakeAPI) ListThreads(_ context.Context, labelIDs []string, pageToken string) ([]string, string, error) {
-	f.record("ListThreads")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("ListThreads")
 	if f.listErr != nil {
 		return nil, "", f.listErr
 	}
@@ -109,7 +128,9 @@ func (f *fakeAPI) ListThreads(_ context.Context, labelIDs []string, pageToken st
 }
 
 func (f *fakeAPI) GetThread(_ context.Context, id string) (*gmailv1.Thread, error) {
-	f.record("GetThread")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("GetThread")
 	if err, ok := f.threadErr[id]; ok {
 		return nil, err
 	}
@@ -121,7 +142,9 @@ func (f *fakeAPI) GetThread(_ context.Context, id string) (*gmailv1.Thread, erro
 }
 
 func (f *fakeAPI) GetMessageMetadata(_ context.Context, id string) (*gmailv1.Message, error) {
-	f.record("GetMessageMetadata")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("GetMessageMetadata")
 	m, ok := f.msgMeta[id]
 	if !ok {
 		return nil, &googleapi.Error{Code: 404, Message: "message not found"}
@@ -130,7 +153,9 @@ func (f *fakeAPI) GetMessageMetadata(_ context.Context, id string) (*gmailv1.Mes
 }
 
 func (f *fakeAPI) ListHistory(_ context.Context, _ uint64, pageToken string) (*gmailv1.ListHistoryResponse, error) {
-	f.record("ListHistory")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("ListHistory")
 	if f.histErr != nil {
 		return nil, f.histErr
 	}
@@ -145,7 +170,9 @@ func (f *fakeAPI) ListHistory(_ context.Context, _ uint64, pageToken string) (*g
 }
 
 func (f *fakeAPI) ModifyThread(_ context.Context, threadID string, add, remove []string) error {
-	f.record("ModifyThread")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("ModifyThread")
 	if f.modifyErr != nil {
 		return f.modifyErr
 	}
@@ -153,8 +180,25 @@ func (f *fakeAPI) ModifyThread(_ context.Context, threadID string, add, remove [
 	return nil
 }
 
+func (f *fakeAPI) BatchModifyMessages(_ context.Context, messageIDs, add, remove []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("BatchModifyMessages")
+	if f.batchErr != nil {
+		return f.batchErr
+	}
+	f.batchModifies = append(f.batchModifies, batchModifyCall{
+		messageIDs: append([]string(nil), messageIDs...),
+		add:        append([]string(nil), add...),
+		remove:     append([]string(nil), remove...),
+	})
+	return nil
+}
+
 func (f *fakeAPI) SendMessage(_ context.Context, threadID string, raw []byte) error {
-	f.record("SendMessage")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("SendMessage")
 	if f.sendErr != nil {
 		return f.sendErr
 	}
@@ -163,7 +207,9 @@ func (f *fakeAPI) SendMessage(_ context.Context, threadID string, raw []byte) er
 }
 
 func (f *fakeAPI) SearchThreads(_ context.Context, query string, pageToken string, pageSize int) ([]string, string, error) {
-	f.record("SearchThreads")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("SearchThreads")
 	f.lastQuery = query
 	f.lastPageSize = pageSize
 	pages := f.searchPages
@@ -178,7 +224,9 @@ func (f *fakeAPI) SearchThreads(_ context.Context, query string, pageToken strin
 }
 
 func (f *fakeAPI) GetProfile(_ context.Context) (string, uint64, error) {
-	f.record("GetProfile")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recordLocked("GetProfile")
 	if f.profileErr != nil {
 		return "", 0, f.profileErr
 	}
@@ -1135,5 +1183,105 @@ func TestDraftItemPreservesAttachmentMetadata(t *testing.T) {
 	got := item.Attachments[0]
 	if got.MessageID != "gm-99" || got.AttachmentID != "att-remote-1" || got.Filename != "proposal.pdf" || got.Size != 4096 {
 		t.Fatalf("expected remote metadata preserved, got %+v", got)
+	}
+}
+
+func TestModifyAllUsesBatchModifyAboveFiveThreads(t *testing.T) {
+	f := &fakeAPI{}
+	p := newTestProvider(f, Options{})
+	ctx := provider.WithThreadMessageIDs(context.Background(), []string{"m1", "m2", "m3", "m4", "m5", "m6"})
+
+	if err := p.Archive(ctx, []string{"t1", "t2", "t3", "t4", "t5", "t6"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.batchModifies) != 1 || len(f.modifies) != 0 {
+		t.Fatalf("expected 1 BatchModifyMessages and 0 ModifyThread, got batch=%d single=%d", len(f.batchModifies), len(f.modifies))
+	}
+	if !reflect.DeepEqual(f.batchModifies[0].messageIDs, []string{"m1", "m2", "m3", "m4", "m5", "m6"}) {
+		t.Fatalf("unexpected batch message IDs: %v", f.batchModifies[0].messageIDs)
+	}
+
+	// <= 5 threads continues using ModifyThread directly.
+	if err := p.Archive(ctx, []string{"t1", "t2", "t3", "t4", "t5"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.batchModifies) != 1 || len(f.modifies) != 5 {
+		t.Fatalf("<=5 threads should call ModifyThread 5 times, got batch=%d single=%d", len(f.batchModifies), len(f.modifies))
+	}
+}
+
+func TestPagedThreadsAndSearchRemoteSkipKnownAndBoundLimit(t *testing.T) {
+	threads := fixtureThreads()
+	threads["t3"] = &gmailv1.Thread{
+		Id: "t3",
+		Messages: []*gmailv1.Message{{
+			Id: "m3", ThreadId: "t3", InternalDate: 1700000200000,
+			LabelIds: []string{"SENT"},
+			Payload:  &gmailv1.MessagePart{MimeType: "text/plain", Headers: hdrs("From", "me@x.example")},
+		}},
+	}
+	f := &fakeAPI{
+		threads:     threads,
+		searchPages: []listPage{{ids: []string{"t1", "t2", "t3"}, next: "1"}, {ids: []string{"t1"}, next: ""}},
+	}
+	p := newTestProvider(f, Options{})
+
+	var touched []string
+	ctx := provider.WithKnownThreads(context.Background(), func(_ context.Context, ids []string) (map[string]bool, error) {
+		touched = append(touched, ids...)
+		return map[string]bool{"t1": true, "t2": true}, nil
+	})
+	ch, next, err := p.ArchivedPage(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.Upserted) != 1 || ch.Upserted[0].ThreadID != "t3" || next == "" {
+		t.Fatalf("unexpected filtered page: %+v next=%q", ch, next)
+	}
+	if f.calls[0] != "SearchThreads" || len(f.calls) != 2 {
+		t.Fatalf("expected 1 SearchThreads + 1 GetThread, got %v", f.calls)
+	}
+	if !reflect.DeepEqual(touched, []string{"t1", "t2", "t3"}) {
+		t.Fatalf("known predicate saw %v", touched)
+	}
+
+	// SearchRemote bounds by total seen IDs even when all hits are cached.
+	f.calls = nil
+	res, err := p.SearchRemote(ctx, "cached", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Upserted) != 1 || f.calls[0] != "SearchThreads" || len(f.calls) != 2 {
+		t.Fatalf("SearchRemote should stop after seen>=limit on cached hits, got calls=%v res=%+v", f.calls, res)
+	}
+}
+
+func TestUsageTrackerCountsBucketsAndRollsOverUTC(t *testing.T) {
+	resetUsageForTest()
+	day := "2026-11-30T12:00:00Z"
+	now := func() time.Time {
+		t, _ := time.Parse(time.RFC3339, day)
+		return t
+	}
+	tracker := newUsageTracker(now)
+	tracker.record("acct-1", usageBucketLight)
+	tracker.record("acct-1", usageBucketMedium)
+	tracker.record("acct-1", usageBucketPremium)
+	tracker.record("acct-2", usageBucketLight)
+	tracker.record("", usageBucketPremium) // ignored
+
+	snap := tracker.snapshot()
+	if snap.Date != "2026-11-30" || snap.Total.Light != 2 || snap.Total.Medium != 1 || snap.Total.Premium != 1 || snap.Total.Total != 4 {
+		t.Fatalf("unexpected usage snapshot: %+v", snap)
+	}
+	if snap.Accounts["acct-1"].Total != 3 || snap.Accounts["acct-2"].Light != 1 {
+		t.Fatalf("unexpected account breakdown: %+v", snap.Accounts)
+	}
+
+	// Next UTC day resets counters cleanly.
+	day = "2026-12-01T00:00:01Z"
+	snapNext := tracker.snapshot()
+	if snapNext.Date != "2026-12-01" || snapNext.Total.Total != 0 || len(snapNext.Accounts) != 0 {
+		t.Fatalf("UTC rollover failed: %+v", snapNext)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -54,10 +55,38 @@ func (s *Server) callJSON(ctx context.Context, method string, params map[string]
 	return json.Unmarshal(raw, out)
 }
 
+func (s *Server) invalidateAccountsCache() {
+	s.cacheMu.Lock()
+	s.accountsCache = nil
+	s.accountsCachedAt = time.Time{}
+	s.cacheMu.Unlock()
+}
+
+func (s *Server) invalidateLabelsCache() {
+	s.cacheMu.Lock()
+	s.labelsCache = map[string]labelsCacheEntry{}
+	s.cacheMu.Unlock()
+}
+
 func (s *Server) fetchAccounts(ctx context.Context) ([]models.AccountView, error) {
+	if s.cacheTTL > 0 {
+		s.cacheMu.Lock()
+		if !s.accountsCachedAt.IsZero() && s.now().Sub(s.accountsCachedAt) < s.cacheTTL {
+			out := append([]models.AccountView(nil), s.accountsCache...)
+			s.cacheMu.Unlock()
+			return out, nil
+		}
+		s.cacheMu.Unlock()
+	}
 	var accounts []models.AccountView
 	if err := s.callJSON(ctx, "accounts.list", nil, &accounts); err != nil {
 		return nil, err
+	}
+	if s.cacheTTL > 0 {
+		s.cacheMu.Lock()
+		s.accountsCache = append([]models.AccountView(nil), accounts...)
+		s.accountsCachedAt = s.now()
+		s.cacheMu.Unlock()
 	}
 	return accounts, nil
 }
@@ -332,7 +361,7 @@ func (s *Server) allTools() []toolSpec {
 	tools := []toolSpec{
 		{
 			Name:        "mail_status",
-			Description: "Return Dux Mail daemon status, active MCP permission mode, total unread count, DND state, operation queue counts, and per-account health.",
+			Description: "Return Dux Mail daemon status, active MCP permission mode, total unread count, DND state, operation queue counts, daily API usage, and per-account health.",
 			InputSchema: schemaObj(map[string]any{}),
 			Annotations: readAnn,
 			minMode:     ModeReadOnly,
@@ -341,14 +370,18 @@ func (s *Server) allTools() []toolSpec {
 				if err := s.callJSON(ctx, "system.status", nil, &st); err != nil {
 					return nil, err
 				}
-				return map[string]any{
+				out := map[string]any{
 					"version":  st.Version,
 					"mcpMode":  s.mode,
 					"unread":   st.Unread,
 					"dnd":      st.DND,
 					"queue":    st.Queue,
 					"accounts": st.Accounts,
-				}, nil
+				}
+				if st.APIUsage != nil {
+					out["apiUsage"] = st.APIUsage
+				}
+				return out, nil
 			},
 		},
 		{
@@ -367,10 +400,11 @@ func (s *Server) allTools() []toolSpec {
 		},
 		{
 			Name:        "sync_mail",
-			Description: "Trigger an immediate mailbox synchronization across all accounts or one specific account.",
+			Description: "Trigger an immediate mailbox synchronization across all accounts or one specific account (skips server calls when synced within 30s unless force=true or full=true).",
 			InputSchema: schemaObj(map[string]any{
 				"account": propStr("Optional account email address or UUID. Omit to sync all accounts."),
 				"full":    propBool("Drop sync cursor first for a full snapshot repair (default false)."),
+				"force":   propBool("Force synchronization even if accounts synced within the last 30 seconds (default false)."),
 			}),
 			Annotations: syncAnn,
 			minMode:     ModeReadOnly,
@@ -379,13 +413,38 @@ func (s *Server) allTools() []toolSpec {
 				if err != nil {
 					return nil, err
 				}
-				params := map[string]any{"full": boolArg(args, "full", false)}
+				full := boolArg(args, "full", false)
+				force := boolArg(args, "force", false)
+				if !force && !full {
+					if accounts, err := s.fetchAccounts(ctx); err == nil {
+						var targets []models.AccountView
+						now := s.now()
+						allFresh := true
+						for _, a := range accounts {
+							if acctID != "" && a.ID != acctID {
+								continue
+							}
+							if a.Status != "active" && a.Status != "ok" {
+								continue
+							}
+							targets = append(targets, a)
+							if a.LastSyncAt == nil || now.Sub(*a.LastSyncAt) >= 30*time.Second {
+								allFresh = false
+							}
+						}
+						if len(targets) > 0 && allFresh {
+							return map[string]any{"status": "fresh", "accountId": acctID, "accounts": targets}, nil
+						}
+					}
+				}
+				params := map[string]any{"full": full}
 				if acctID != "" {
 					params["account"] = acctID
 				}
 				if _, err := s.invoker.Call(ctx, "system.sync", params); err != nil {
 					return nil, err
 				}
+				s.invalidateAccountsCache()
 				return map[string]any{"status": "synced", "accountId": acctID}, nil
 			},
 		},
@@ -403,7 +462,7 @@ func (s *Server) allTools() []toolSpec {
 				"label":           propStr("Optional label name or label ID (see list_labels): only threads carrying it. Without 'view' this searches every view, not just the inbox."),
 				"limit":           propInt("Maximum threads to return (default 25, max 100)."),
 				"offset":          propInt("Pagination offset (default 0)."),
-				"fetchRemotePage": propBool("When view is 'archived' or 'sent', pull one older page from the remote server first."),
+				"fetchRemotePage": propBool("When view is 'archived' or 'sent' (or when 'label' is set), pull one older page from the remote server first."),
 			}),
 			Annotations: readAnn,
 			minMode:     ModeReadOnly,
@@ -418,10 +477,11 @@ func (s *Server) allTools() []toolSpec {
 					emailByID[a.ID] = a.Email
 				}
 
+				labelArg := strArg(args, "label")
 				view := strings.ToLower(strArg(args, "view"))
 				if view == "" {
 					view = "inbox"
-					if strArg(args, "label") != "" {
+					if labelArg != "" {
 						view = "all"
 					}
 				}
@@ -432,19 +492,6 @@ func (s *Server) allTools() []toolSpec {
 					limit = 100
 				}
 				offset := max(0, intArg(args, "offset", 0))
-
-				if boolArg(args, "fetchRemotePage", false) {
-					p := map[string]any{"reset": offset == 0}
-					if acctID != "" {
-						p["account"] = acctID
-					}
-					switch view {
-					case "archived":
-						_, _ = s.invoker.Call(ctx, "threads.fetchArchived", p)
-					case "sent":
-						_, _ = s.invoker.Call(ctx, "threads.fetchSent", p)
-					}
-				}
 
 				params := map[string]any{
 					"limit":  limit,
@@ -478,8 +525,33 @@ func (s *Server) allTools() []toolSpec {
 					return nil, fmt.Errorf("invalid view %q", view)
 				}
 
-				if err := s.applyLabelFilter(ctx, strArg(args, "label"), acctID, params); err != nil {
+				if err := s.applyLabelFilter(ctx, labelArg, acctID, params); err != nil {
 					return nil, err
+				}
+
+				if boolArg(args, "fetchRemotePage", false) {
+					rp := map[string]any{}
+					if acctID != "" {
+						rp["account"] = acctID
+					}
+					if labelArg != "" {
+						if name, ok := params["labelName"].(string); ok && name != "" {
+							rp["labelName"] = name
+						} else if id, ok := params["label"].(string); ok && id != "" {
+							rp["label"] = id
+							if lblAcct, ok := params["account"].(string); ok && lblAcct != "" {
+								rp["account"] = lblAcct
+							}
+						}
+						_, _ = s.invoker.Call(ctx, "threads.fetchLabel", rp)
+					} else {
+						switch view {
+						case "archived":
+							_, _ = s.invoker.Call(ctx, "threads.fetchArchived", rp)
+						case "sent":
+							_, _ = s.invoker.Call(ctx, "threads.fetchSent", rp)
+						}
+					}
 				}
 
 				var threads []models.ThreadSummary
@@ -489,22 +561,7 @@ func (s *Server) allTools() []toolSpec {
 				names := s.labelNamer(ctx)
 				items := make([]map[string]any, 0, len(threads))
 				for _, t := range threads {
-					items = append(items, map[string]any{
-						"threadId":      t.ID,
-						"accountId":     t.AccountID,
-						"accountEmail":  emailByID[t.AccountID],
-						"subject":       wrapUntrustedEmail(t.Subject),
-						"snippet":       wrapUntrustedEmail(t.Snippet),
-						"participants":  t.Participants,
-						"lastMessageAt": t.LastMessageAt,
-						"messageCount":  t.MessageCount,
-						"unread":        t.Unread,
-						"starred":       t.Starred,
-						"inInbox":       t.InInbox,
-						"labels":        t.Labels,
-						"labelNames":    names(t.AccountID, t.Labels),
-						"snoozedUntil":  t.SnoozedUntil,
-					})
+					items = append(items, threadSummaryItem(t, emailByID, names, true))
 				}
 				return map[string]any{
 					"securityNotice": untrustedEmailNotice,
@@ -516,11 +573,11 @@ func (s *Server) allTools() []toolSpec {
 		},
 		{
 			Name:        "search_mail",
-			Description: "Search mail across local SQLite cache and full server history (Gmail, Microsoft Graph, and IMAP), returning matching threads with numeric threadIds.",
+			Description: "Search mail across the local SQLite cache (and optionally full server history when remote=true), returning matching threads with numeric threadIds.",
 			InputSchema: schemaObj(map[string]any{
-				"query":   propStr("Search query (supports keywords and operators like from:, to:, subject:, since:YYYY-MM-DD)."),
+				"query":   propStr("Search query (supports keywords, quoted phrases, and operators like from:, to:, subject:, has:attachment, is:unread, is:starred, since:YYYY-MM-DD, before:YYYY-MM-DD)."),
 				"account": propStr("Optional account email address or UUID."),
-				"remote":  propBool("Also sweep full server mailbox history and backfill hits into local cache (default true)."),
+				"remote":  propBool("Also sweep full server mailbox history and backfill hits into local cache (default false)."),
 				"label":   propStr("Optional label name or label ID (see list_labels): only hits carrying it."),
 				"limit":   propInt("Maximum matching threads to return (default 25, max 100)."),
 			}, "query"),
@@ -544,7 +601,7 @@ func (s *Server) allTools() []toolSpec {
 
 				remoteIngested := 0
 				remoteWarning := ""
-				if boolArg(args, "remote", true) {
+				if boolArg(args, "remote", false) {
 					rp := map[string]any{"query": query, "limit": limit}
 					if acctID != "" {
 						rp["account"] = acctID
@@ -576,9 +633,8 @@ func (s *Server) allTools() []toolSpec {
 				if err := s.callJSON(ctx, "threads.list", lp, &threads); err != nil {
 					return nil, err
 				}
-				// Operator queries like "from:alice invoice" may match server-side
-				// while threads.list does literal substring matching; strip operator
-				// prefixes as a fallback if local substring returned 0 after remote ingest.
+				// Provider-specific search operators (e.g. in: or category:) may match
+				// server-side without a local column; fall back to plain keywords if needed.
 				if len(threads) == 0 && remoteIngested > 0 {
 					var plainTerms []string
 					for _, tok := range strings.Fields(query) {
@@ -600,21 +656,7 @@ func (s *Server) allTools() []toolSpec {
 				names := s.labelNamer(ctx)
 				items := make([]map[string]any, 0, len(threads))
 				for _, t := range threads {
-					items = append(items, map[string]any{
-						"threadId":      t.ID,
-						"accountId":     t.AccountID,
-						"accountEmail":  emailByID[t.AccountID],
-						"subject":       wrapUntrustedEmail(t.Subject),
-						"snippet":       wrapUntrustedEmail(t.Snippet),
-						"participants":  t.Participants,
-						"lastMessageAt": t.LastMessageAt,
-						"messageCount":  t.MessageCount,
-						"unread":        t.Unread,
-						"starred":       t.Starred,
-						"inInbox":       t.InInbox,
-						"labels":        t.Labels,
-						"labelNames":    names(t.AccountID, t.Labels),
-					})
+					items = append(items, threadSummaryItem(t, emailByID, names, false))
 				}
 				out := map[string]any{
 					"securityNotice": untrustedEmailNotice,
@@ -651,63 +693,53 @@ func (s *Server) allTools() []toolSpec {
 				if latestCount <= 0 {
 					latestCount = 5
 				}
-
-				var detail models.ThreadDetail
-				if err := s.callJSON(ctx, "threads.get", map[string]any{"id": id}, &detail); err != nil {
+				emailByID := s.accountEmailMap(ctx)
+				out, err := s.formatThreadDetail(ctx, id, maxChars, onlyLatest, latestCount, emailByID)
+				if err != nil {
 					return nil, err
 				}
-				accounts, _ := s.fetchAccounts(ctx)
-				accountEmail := ""
-				for _, a := range accounts {
-					if a.ID == detail.AccountID {
-						accountEmail = a.Email
-						break
+				out["securityNotice"] = untrustedEmailNotice
+				return out, nil
+			},
+		},
+		{
+			Name:        "get_threads",
+			Description: "Read up to 10 full email threads in one batch by numeric threadIds, including message headers, attachment metadata, and distilled Markdown bodies.",
+			InputSchema: schemaObj(map[string]any{
+				"ids":          propIntArray("Numeric local threadIds from list_threads or search_mail (1 to 10 IDs)."),
+				"maxBodyChars": propInt("Maximum characters per message body (default 12000; pass 0 for full cached body)."),
+				"onlyLatest":   propBool("Return only the newest messages in long threads (default false)."),
+				"latestCount":  propInt("Number of newest messages when onlyLatest=true (default 5)."),
+			}, "ids"),
+			Annotations: readAnn,
+			minMode:     ModeReadOnly,
+			handler: func(ctx context.Context, args map[string]any) (any, error) {
+				ids, err := intSliceArg(args, "ids")
+				if err != nil {
+					return nil, err
+				}
+				if len(ids) > 10 {
+					return nil, fmt.Errorf("too many thread IDs: max 10 (got %d)", len(ids))
+				}
+				maxChars := intArg(args, "maxBodyChars", 12000)
+				onlyLatest := boolArg(args, "onlyLatest", false)
+				latestCount := intArg(args, "latestCount", 5)
+				if latestCount <= 0 {
+					latestCount = 5
+				}
+				emailByID := s.accountEmailMap(ctx)
+				threads := make([]map[string]any, 0, len(ids))
+				for _, id := range ids {
+					item, err := s.formatThreadDetail(ctx, id, maxChars, onlyLatest, latestCount, emailByID)
+					if err != nil {
+						return nil, err
 					}
+					threads = append(threads, item)
 				}
-
-				msgs := detail.Messages
-				omitted := 0
-				if onlyLatest && len(msgs) > latestCount {
-					omitted = len(msgs) - latestCount
-					msgs = msgs[omitted:]
-				}
-
-				msgList := make([]map[string]any, 0, len(msgs))
-				for _, m := range msgs {
-					body, truncated := truncateRunes(m.BodyText, maxChars)
-					if !m.IsSent {
-						body = wrapUntrustedEmail(body)
-					}
-					msgList = append(msgList, map[string]any{
-						"id":                m.ID,
-						"providerMessageId": m.ProviderMessageID,
-						"isSent":            m.IsSent,
-						"from":              m.From,
-						"to":                m.To,
-						"cc":                m.Cc,
-						"date":              m.Date,
-						"bodyText":          body,
-						"bodyTruncated":     truncated,
-						"attachments":       m.Attachments,
-					})
-				}
-
 				return map[string]any{
-					"securityNotice":   untrustedEmailNotice,
-					"threadId":         detail.ID,
-					"accountId":        detail.AccountID,
-					"accountEmail":     accountEmail,
-					"providerThreadId": detail.ProviderThreadID,
-					"subject":          wrapUntrustedEmail(detail.Subject),
-					"participants":     detail.Participants,
-					"unread":           detail.Unread,
-					"starred":          detail.Starred,
-					"inInbox":          detail.InInbox,
-					"labels":           detail.Labels,
-					"snoozedUntil":     detail.SnoozedUntil,
-					"totalMessages":    len(detail.Messages),
-					"omittedMessages":  omitted,
-					"messages":         msgList,
+					"securityNotice": untrustedEmailNotice,
+					"count":          len(threads),
+					"threads":        threads,
 				}, nil
 			},
 		},
@@ -828,7 +860,7 @@ func (s *Server) allTools() []toolSpec {
 			InputSchema: schemaObj(map[string]any{
 				"account":    propStr("Optional account email address or UUID."),
 				"query":      propStr("Optional search filter over draft recipients, subject, and body."),
-				"syncRemote": propBool("Merge remote provider drafts first when supported (default true)."),
+				"syncRemote": propBool("Merge remote provider drafts first when supported (default false)."),
 			}),
 			Annotations: readAnn,
 			minMode:     ModeReadOnly,
@@ -839,7 +871,7 @@ func (s *Server) allTools() []toolSpec {
 				}
 				params := map[string]any{
 					"query":  strArg(args, "query"),
-					"remote": boolArg(args, "syncRemote", true),
+					"remote": boolArg(args, "syncRemote", false),
 				}
 				if acctID != "" {
 					params["account"] = acctID
@@ -1173,4 +1205,85 @@ func (s *Server) allTools() []toolSpec {
 		simpleThreadTool("trash_threads", "Move threads to the provider Trash folder (reversible; Dux Mail never permanently deletes messages).", "ops.trash", ModeFull, sendAnn),
 	}
 	return append(tools, s.labelTools()...)
+}
+
+func (s *Server) accountEmailMap(ctx context.Context) map[string]string {
+	accounts, _ := s.fetchAccounts(ctx)
+	emailByID := make(map[string]string, len(accounts))
+	for _, a := range accounts {
+		emailByID[a.ID] = a.Email
+	}
+	return emailByID
+}
+
+func threadSummaryItem(t models.ThreadSummary, emailByID map[string]string, names func(string, []string) []string, includeSnoozed bool) map[string]any {
+	item := map[string]any{
+		"threadId":       t.ID,
+		"accountId":      t.AccountID,
+		"accountEmail":   emailByID[t.AccountID],
+		"subject":        wrapUntrustedEmail(t.Subject),
+		"snippet":        wrapUntrustedEmail(t.Snippet),
+		"lastSender":     t.LastSender,
+		"participants":   t.Participants,
+		"lastMessageAt":  t.LastMessageAt,
+		"messageCount":   t.MessageCount,
+		"hasAttachments": t.HasAttachments,
+		"unread":         t.Unread,
+		"starred":        t.Starred,
+		"inInbox":        t.InInbox,
+		"labels":         t.Labels,
+		"labelNames":     names(t.AccountID, t.Labels),
+	}
+	if includeSnoozed {
+		item["snoozedUntil"] = t.SnoozedUntil
+	}
+	return item
+}
+
+func (s *Server) formatThreadDetail(ctx context.Context, id, maxChars int, onlyLatest bool, latestCount int, emailByID map[string]string) (map[string]any, error) {
+	var detail models.ThreadDetail
+	if err := s.callJSON(ctx, "threads.get", map[string]any{"id": id}, &detail); err != nil {
+		return nil, err
+	}
+	msgs := detail.Messages
+	omitted := 0
+	if onlyLatest && len(msgs) > latestCount {
+		omitted = len(msgs) - latestCount
+		msgs = msgs[omitted:]
+	}
+	msgList := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		body, truncated := truncateRunes(m.BodyText, maxChars)
+		if !m.IsSent {
+			body = wrapUntrustedEmail(body)
+		}
+		msgList = append(msgList, map[string]any{
+			"id":                m.ID,
+			"providerMessageId": m.ProviderMessageID,
+			"isSent":            m.IsSent,
+			"from":              m.From,
+			"to":                m.To,
+			"cc":                m.Cc,
+			"date":              m.Date,
+			"bodyText":          body,
+			"bodyTruncated":     truncated,
+			"attachments":       m.Attachments,
+		})
+	}
+	return map[string]any{
+		"threadId":         detail.ID,
+		"accountId":        detail.AccountID,
+		"accountEmail":     emailByID[detail.AccountID],
+		"providerThreadId": detail.ProviderThreadID,
+		"subject":          wrapUntrustedEmail(detail.Subject),
+		"participants":     detail.Participants,
+		"unread":           detail.Unread,
+		"starred":          detail.Starred,
+		"inInbox":          detail.InInbox,
+		"labels":           detail.Labels,
+		"snoozedUntil":     detail.SnoozedUntil,
+		"totalMessages":    len(detail.Messages),
+		"omittedMessages":  omitted,
+		"messages":         msgList,
+	}, nil
 }

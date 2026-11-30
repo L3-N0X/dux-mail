@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/arqueon/dux-mail/core/errdefs"
@@ -135,25 +136,21 @@ func (p *Provider) SearchRemote(ctx context.Context, query string, limit int) (p
 	}
 	changes := provider.Changes{Backfill: true}
 	pageToken := ""
-	for len(changes.Upserted) < limit {
-		ids, next, err := p.api.SearchThreads(ctx, query, pageToken, min(100, limit-len(changes.Upserted)))
+	seen := 0
+	for seen < limit {
+		ids, next, err := p.api.SearchThreads(ctx, query, pageToken, min(100, limit-seen))
 		if err != nil {
 			return provider.Changes{}, classify(err)
 		}
-		for _, id := range ids {
-			if len(changes.Upserted) >= limit {
-				break
-			}
-			t, err := p.api.GetThread(ctx, id)
-			if err != nil {
-				if isNotFound(err) {
-					continue
-				}
-				return provider.Changes{}, classify(err)
-			}
-			if d := p.threadDelta(t); d.MessageCount > 0 {
-				changes.Upserted = append(changes.Upserted, d)
-			}
+		if rem := limit - seen; len(ids) > rem {
+			ids = ids[:rem]
+		}
+		seen += len(ids)
+		unknown := provider.FilterUnknownThreads(ctx, ids)
+		fetched, _, fetchErr := p.fetchThreadsWaves(ctx, unknown, 3)
+		changes.Upserted = append(changes.Upserted, fetched...)
+		if fetchErr != nil {
+			return provider.Changes{}, fetchErr
 		}
 		if next == "" {
 			break
@@ -209,6 +206,16 @@ func (p *Provider) Spam(ctx context.Context, threadIDs []string) error {
 
 func (p *Provider) modifyAll(ctx context.Context, threadIDs []string, add, remove []string) error {
 	ctx = withRetryBudget(ctx)
+	if len(threadIDs) > 5 {
+		if bapi, ok := p.api.(gmailBatchModifyAPI); ok {
+			if msgIDs := provider.ThreadMessageIDsFromContext(ctx); len(msgIDs) > 0 {
+				if err := bapi.BatchModifyMessages(ctx, msgIDs, add, remove); err != nil {
+					return classify(err)
+				}
+				return nil
+			}
+		}
+	}
 	for _, id := range threadIDs {
 		if err := p.api.ModifyThread(ctx, id, add, remove); err != nil {
 			return classify(err)
@@ -744,18 +751,69 @@ func (p *Provider) pagedThreads(ctx context.Context, key, pageToken string, list
 			return provider.Changes{}, pageToken, classify(err)
 		}
 	}
+	unknown := provider.FilterUnknownThreads(ctx, ids)
 	changes := provider.Changes{Backfill: true}
-	for i, id := range ids {
-		t, err := p.api.GetThread(ctx, id)
-		if err != nil {
-			if isNotFound(err) {
-				continue
-			}
-			return changes, encodeArchiveCursor(archiveCursor{Account: p.accountID, Query: query, Page: next, Remaining: ids[i:]}), classify(err)
-		}
-		if d := p.threadDelta(t); d.MessageCount > 0 {
-			changes.Upserted = append(changes.Upserted, d)
-		}
+	fetched, remaining, err := p.fetchThreadsWaves(ctx, unknown, 3)
+	changes.Upserted = fetched
+	if err != nil {
+		return changes, encodeArchiveCursor(archiveCursor{Account: p.accountID, Query: query, Page: next, Remaining: remaining}), err
 	}
 	return changes, encodeArchiveCursor(archiveCursor{Account: p.accountID, Query: query, Page: next}), nil
+}
+
+// fetchThreadsWaves fetches threads in bounded concurrent waves using ctx
+// directly so one wave failure never cancels sibling fetches in the same wave
+// and partial progress preserves a deterministic retry suffix.
+func (p *Provider) fetchThreadsWaves(ctx context.Context, ids []string, workers int) ([]provider.ThreadDelta, []string, error) {
+	if len(ids) == 0 {
+		return nil, nil, nil
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	type item struct {
+		thread *gmailv1.Thread
+		err    error
+	}
+	var fetched []provider.ThreadDelta
+	for start := 0; start < len(ids); start += workers {
+		end := min(start+workers, len(ids))
+		wave := ids[start:end]
+		results := make([]item, len(wave))
+		var wg sync.WaitGroup
+		for i, id := range wave {
+			wg.Add(1)
+			go func(idx int, threadID string) {
+				defer wg.Done()
+				t, err := p.api.GetThread(ctx, threadID)
+				results[idx] = item{thread: t, err: err}
+			}(i, id)
+		}
+		wg.Wait()
+
+		var firstErr error
+		var failedInWave []string
+		for i, res := range results {
+			if res.err != nil {
+				if isNotFound(res.err) {
+					continue
+				}
+				if firstErr == nil {
+					firstErr = res.err
+				}
+				failedInWave = append(failedInWave, wave[i])
+				continue
+			}
+			if d := p.threadDelta(res.thread); d.MessageCount > 0 {
+				fetched = append(fetched, d)
+			}
+		}
+		if firstErr != nil {
+			remaining := make([]string, 0, len(failedInWave)+len(ids)-end)
+			remaining = append(remaining, failedInWave...)
+			remaining = append(remaining, ids[end:]...)
+			return fetched, remaining, classify(firstErr)
+		}
+	}
+	return fetched, nil, nil
 }

@@ -36,6 +36,9 @@ func (Thread) Fields() []ent.Field {
 		// Any message in the thread carries attachments (paperclip in
 		// the list). Metadata-derived; content never stored.
 		field.Bool("has_attachments").Default(false),
+		// Denormalized metadata maintained by SQLite triggers for fast list queries.
+		field.String("last_sender").Default(""),
+		field.Time("last_sent_at").Optional().Nillable(),
 	}
 }
 
@@ -51,5 +54,7 @@ func (Thread) Indexes() []ent.Index {
 		index.Fields("provider_thread_id").Edges("account").Unique(),
 		index.Fields("last_message_at"),
 		index.Fields("snoozed_until"),
+		index.Fields("in_inbox", "snoozed_until", "last_message_at"),
+		index.Fields("last_sent_at"),
 	}
 }

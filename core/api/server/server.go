@@ -25,6 +25,8 @@ type Deps struct {
 	Version string
 	// DND reports the current do-not-disturb state for /status.
 	DND func() bool
+	// APIUsage returns daily provider API counters for /status when wired.
+	APIUsage func() *models.APIUsageStats
 }
 
 // New builds the router and binds addr (use port 0 for ephemeral).
@@ -138,11 +140,16 @@ func BuildStatus(ctx context.Context, deps Deps) (*models.DaemonStatus, error) {
 	if deps.DND != nil {
 		dnd = deps.DND()
 	}
+	var usage *models.APIUsageStats
+	if deps.APIUsage != nil {
+		usage = deps.APIUsage()
+	}
 	return &models.DaemonStatus{
 		Version:  deps.Version,
 		Accounts: accounts,
 		Unread:   unread,
 		Queue:    queue,
 		DND:      dnd,
+		APIUsage: usage,
 	}, nil
 }

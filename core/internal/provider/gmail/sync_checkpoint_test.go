@@ -17,11 +17,15 @@ type recordingSyncAPI struct {
 }
 
 func (f *recordingSyncAPI) GetThread(ctx context.Context, id string) (*gmailv1.Thread, error) {
+	f.fakeAPI.mu.Lock()
 	f.fetched = append(f.fetched, id)
+	f.fakeAPI.mu.Unlock()
 	return f.fakeAPI.GetThread(ctx, id)
 }
 func (f *recordingSyncAPI) ListHistory(ctx context.Context, start uint64, page string) (*gmailv1.ListHistoryResponse, error) {
+	f.fakeAPI.mu.Lock()
 	f.pages = append(f.pages, page)
+	f.fakeAPI.mu.Unlock()
 	return f.fakeAPI.ListHistory(ctx, start, page)
 }
 func TestFullSyncCheckpointSurvivesProviderRestart(t *testing.T) {

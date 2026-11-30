@@ -57,6 +57,16 @@ func (s *Server) labelAccountID(ctx context.Context, ref string) (string, error)
 }
 
 func (s *Server) listLabels(ctx context.Context, acctID string, refresh bool) ([]models.LabelView, error) {
+	if !refresh && s.cacheTTL > 0 {
+		s.cacheMu.Lock()
+		entry, ok := s.labelsCache[acctID]
+		if ok && s.now().Sub(entry.cachedAt) < s.cacheTTL {
+			out := append([]models.LabelView(nil), entry.labels...)
+			s.cacheMu.Unlock()
+			return out, nil
+		}
+		s.cacheMu.Unlock()
+	}
 	params := map[string]any{}
 	if acctID != "" {
 		params["account"] = acctID
@@ -67,6 +77,17 @@ func (s *Server) listLabels(ctx context.Context, acctID string, refresh bool) ([
 	var labels []models.LabelView
 	if err := s.callJSON(ctx, "labels.list", params, &labels); err != nil {
 		return nil, err
+	}
+	if s.cacheTTL > 0 {
+		s.cacheMu.Lock()
+		if s.labelsCache == nil {
+			s.labelsCache = map[string]labelsCacheEntry{}
+		}
+		s.labelsCache[acctID] = labelsCacheEntry{
+			labels:   append([]models.LabelView(nil), labels...),
+			cachedAt: s.now(),
+		}
+		s.cacheMu.Unlock()
 	}
 	return labels, nil
 }
@@ -234,6 +255,7 @@ func (s *Server) labelTools() []toolSpec {
 				if err := s.callJSON(ctx, "labels.create", params, &created); err != nil {
 					return nil, err
 				}
+				s.invalidateLabelsCache()
 				return map[string]any{"status": "created", "label": created}, nil
 			},
 		},
@@ -284,6 +306,7 @@ func (s *Server) labelTools() []toolSpec {
 				if err := s.callJSON(ctx, "labels.update", params, &updated); err != nil {
 					return nil, err
 				}
+				s.invalidateLabelsCache()
 				return map[string]any{"status": "updated", "label": updated}, nil
 			},
 		},
@@ -308,6 +331,7 @@ func (s *Server) labelTools() []toolSpec {
 				if _, err := s.invoker.Call(ctx, "labels.delete", map[string]any{"account": l.AccountID, "id": l.ID}); err != nil {
 					return nil, err
 				}
+				s.invalidateLabelsCache()
 				return map[string]any{"status": "deleted", "label": l.Name, "labelId": l.ID, "accountId": l.AccountID}, nil
 			},
 		},

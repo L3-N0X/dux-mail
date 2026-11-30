@@ -59,4 +59,21 @@ func TestRemoteSearchContinuesAfterAccountDeferral(t *testing.T) {
 	if _, err := d.searchRemote(ctx, map[string]any{"query": "test"}); err != nil {
 		t.Fatalf("healthy search failed: %v", err)
 	}
+	if blocked.calls != 2 || healthy.calls != 1 {
+		t.Fatalf("expected failed account to retry and healthy account cached: blocked=%d healthy=%d", blocked.calls, healthy.calls)
+	}
+	// Repeat identical query -> both now served from 2m cache.
+	if _, err := d.searchRemote(ctx, map[string]any{"query": "TEST"}); err != nil {
+		t.Fatalf("cached search failed: %v", err)
+	}
+	if blocked.calls != 2 || healthy.calls != 1 {
+		t.Fatalf("expected both accounts served from cache: blocked=%d healthy=%d", blocked.calls, healthy.calls)
+	}
+	if d.isIdle() {
+		t.Fatal("expected recently touched daemon not to be idle")
+	}
+	d.lastActivity.Store(time.Now().Add(-20 * time.Minute).UnixNano())
+	if !d.isIdle() {
+		t.Fatal("expected daemon idle after >15m inactivity")
+	}
 }

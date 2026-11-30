@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/arqueon/dux-mail/core/errdefs"
 	"github.com/arqueon/dux-mail/core/internal/bus"
 	"github.com/arqueon/dux-mail/core/internal/provider"
+	"github.com/arqueon/dux-mail/core/repo"
 )
 
 // MaxAttempts before a retryable op is declared failed.
@@ -47,9 +49,27 @@ func NewExecutor(db *ent.Client, b *bus.Bus, q *Queue, reg Registry, accountID u
 	}
 }
 
+// RecoverInflight resets orphaned inflight ops for this account back to pending
+// so a daemon restart cleanly retries ops left incomplete by an unclean shutdown.
+func (e *Executor) RecoverInflight(ctx context.Context) (int, error) {
+	return e.db.PendingOp.Update().
+		Where(
+			pendingop.HasAccountWith(account.IDEQ(e.accountID)),
+			pendingop.StateEQ(pendingop.StateInflight),
+		).
+		SetState(pendingop.StatePending).
+		ClearNextAttemptAt().
+		Save(ctx)
+}
+
 // Run drains until ctx is cancelled, waking on Queue signals or the
 // retry poll tick.
 func (e *Executor) Run(ctx context.Context) error {
+	if n, err := e.RecoverInflight(ctx); err != nil {
+		slog.Warn("recover inflight ops failed", "accountId", e.accountID, "err", err)
+	} else if n > 0 {
+		slog.Info("recovered orphaned inflight ops", "accountId", e.accountID, "count", n)
+	}
 	wake := e.queue.WakeChan(e.accountID)
 	tick := time.NewTicker(e.pollEvery)
 	defer tick.Stop()
@@ -150,6 +170,17 @@ func (e *Executor) processBatch(ctx context.Context) (int, error) {
 	return len(ops), e.handleFailure(ctx, ops, ids, callErr)
 }
 
+func (e *Executor) withBatchMessageIDs(ctx context.Context, ids []string) context.Context {
+	if len(ids) <= 5 {
+		return ctx
+	}
+	msgIDs, err := repo.New(e.db).ThreadMessageIDs(ctx, e.accountID, ids)
+	if err != nil || len(msgIDs) == 0 {
+		return ctx
+	}
+	return provider.WithThreadMessageIDs(ctx, msgIDs)
+}
+
 // call maps a homogeneous batch onto one (or two, for snooze_wake)
 // provider calls. Thread IDs are merged.
 func (e *Executor) call(ctx context.Context, ops []Op) error {
@@ -160,31 +191,32 @@ func (e *Executor) call(ctx context.Context, ops []Op) error {
 	ids := mergeThreadIDs(ops)
 	switch ops[0].Type {
 	case OpMarkRead:
-		return prov.ModifyFlags(ctx, ids, nil, []provider.Flag{provider.FlagUnread})
+		return prov.ModifyFlags(e.withBatchMessageIDs(ctx, ids), ids, nil, []provider.Flag{provider.FlagUnread})
 	case OpMarkUnread:
-		return prov.ModifyFlags(ctx, ids, []provider.Flag{provider.FlagUnread}, nil)
+		return prov.ModifyFlags(e.withBatchMessageIDs(ctx, ids), ids, []provider.Flag{provider.FlagUnread}, nil)
 	case OpStar:
-		return prov.ModifyFlags(ctx, ids, []provider.Flag{provider.FlagStarred}, nil)
+		return prov.ModifyFlags(e.withBatchMessageIDs(ctx, ids), ids, []provider.Flag{provider.FlagStarred}, nil)
 	case OpUnstar:
-		return prov.ModifyFlags(ctx, ids, nil, []provider.Flag{provider.FlagStarred})
+		return prov.ModifyFlags(e.withBatchMessageIDs(ctx, ids), ids, nil, []provider.Flag{provider.FlagStarred})
 	case OpArchive, OpSnooze:
-		return prov.Archive(ctx, ids)
+		return prov.Archive(e.withBatchMessageIDs(ctx, ids), ids)
 	case OpUnarchive:
-		return prov.Unarchive(ctx, ids)
+		return prov.Unarchive(e.withBatchMessageIDs(ctx, ids), ids)
 	case OpSnoozeWake:
-		if err := prov.Unarchive(ctx, ids); err != nil {
+		bctx := e.withBatchMessageIDs(ctx, ids)
+		if err := prov.Unarchive(bctx, ids); err != nil {
 			return err
 		}
 		if p := ops[0].Payload.Snooze; p != nil && p.MarkUnread {
-			return prov.ModifyFlags(ctx, ids, []provider.Flag{provider.FlagUnread}, nil)
+			return prov.ModifyFlags(bctx, ids, []provider.Flag{provider.FlagUnread}, nil)
 		}
 		return nil
 	case OpTrash:
-		return prov.Trash(ctx, ids)
+		return prov.Trash(e.withBatchMessageIDs(ctx, ids), ids)
 	case OpUnspam:
-		return prov.Unspam(ctx, ids)
+		return prov.Unspam(e.withBatchMessageIDs(ctx, ids), ids)
 	case OpSpam:
-		return prov.Spam(ctx, ids)
+		return prov.Spam(e.withBatchMessageIDs(ctx, ids), ids)
 	case OpLabel:
 		return e.callLabels(ctx, prov, ops)
 	case OpSendReply:
@@ -232,7 +264,8 @@ func (e *Executor) callLabels(ctx context.Context, prov provider.Provider, ops [
 		g.ids = append(g.ids, op.ThreadIDs...)
 	}
 	for _, g := range groups {
-		if err := mgr.ModifyLabels(ctx, mergeThreadIDs([]Op{{ThreadIDs: g.ids}}), g.add, g.remove); err != nil {
+		gIDs := mergeThreadIDs([]Op{{ThreadIDs: g.ids}})
+		if err := mgr.ModifyLabels(e.withBatchMessageIDs(ctx, gIDs), gIDs, g.add, g.remove); err != nil {
 			return err
 		}
 	}

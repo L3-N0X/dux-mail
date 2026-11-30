@@ -3,6 +3,9 @@ package sync
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -184,5 +187,95 @@ func TestExecutorSnoozeWakeUnarchivesAndMarksUnread(t *testing.T) {
 	th := r.reloadThread(t, "t1")
 	if !th.InInbox || th.SnoozedUntil != nil || !th.Unread {
 		t.Errorf("state = %+v, want inInbox+unread, no snooze", th)
+	}
+}
+
+func TestExecutorRecoverInflightResetsAndDrains(t *testing.T) {
+	r := newRig(t, rules.DefaultPolicies())
+	mkThread(t, r.db, r.acct, threadOpts{id: "t1", unread: true, inInbox: true})
+	ctx := context.Background()
+
+	if err := r.queue.Enqueue(ctx, Op{AccountID: r.acct.ID, Type: OpMarkRead, ThreadIDs: []string{"t1"}}); err != nil {
+		t.Fatal(err)
+	}
+	row := r.ops(t)[0]
+	future := r.now.Add(10 * time.Minute)
+	if _, err := r.db.PendingOp.UpdateOneID(row.ID).
+		SetState(pendingop.StateInflight).
+		SetNextAttemptAt(future).
+		Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Normal Drain ignores orphaned inflight ops.
+	r.exec.Drain(ctx)
+	if len(r.prov.flagCalls) != 0 {
+		t.Fatalf("Drain should skip inflight op, got %d calls", len(r.prov.flagCalls))
+	}
+
+	n, err := r.exec.RecoverInflight(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("RecoverInflight = (%d, %v), want (1, nil)", n, err)
+	}
+	recovered := r.ops(t)[0]
+	if recovered.State != pendingop.StatePending || recovered.NextAttemptAt != nil {
+		t.Fatalf("recovered op = state:%s next:%v, want pending/nil", recovered.State, recovered.NextAttemptAt)
+	}
+
+	r.exec.Drain(ctx)
+	if len(r.prov.flagCalls) != 1 || r.ops(t)[0].State != pendingop.StateDone {
+		t.Fatalf("after recover Drain: calls=%d state=%s", len(r.prov.flagCalls), r.ops(t)[0].State)
+	}
+}
+
+func TestExecutorAttachesBatchMessageIDsAboveFiveThreads(t *testing.T) {
+	r := newRig(t, rules.DefaultPolicies())
+	ctx := context.Background()
+
+	mkWithMsg := func(tid, mid string) {
+		th := mkThread(t, r.db, r.acct, threadOpts{id: tid, inInbox: true})
+		r.db.Message.Create().SetThread(th).SetProviderMessageID(mid).
+			SetFrom("a@example.org").SetDate(time.Unix(1000, 0).UTC()).SaveX(ctx)
+	}
+
+	// <= 5 threads should not attach batch message IDs.
+	var smallIDs []string
+	for i := 1; i <= 5; i++ {
+		tid := fmt.Sprintf("small-%d", i)
+		mkWithMsg(tid, fmt.Sprintf("ms-%d", i))
+		smallIDs = append(smallIDs, tid)
+	}
+	if err := r.queue.Enqueue(ctx, Op{AccountID: r.acct.ID, Type: OpArchive, ThreadIDs: smallIDs}); err != nil {
+		t.Fatal(err)
+	}
+	r.exec.Drain(ctx)
+	r.prov.mu.Lock()
+	smallMsgs := r.prov.lastCtxMsgs
+	r.prov.mu.Unlock()
+	if len(smallMsgs) != 0 {
+		t.Fatalf("<=5 threads should not attach ThreadMessageIDs, got %v", smallMsgs)
+	}
+
+	// > 5 threads should attach all cached message IDs.
+	var largeIDs []string
+	var wantMsgs []string
+	for i := 1; i <= 6; i++ {
+		tid := fmt.Sprintf("large-%d", i)
+		mid := fmt.Sprintf("ml-%d", i)
+		mkWithMsg(tid, mid)
+		largeIDs = append(largeIDs, tid)
+		wantMsgs = append(wantMsgs, mid)
+	}
+	if err := r.queue.Enqueue(ctx, Op{AccountID: r.acct.ID, Type: OpArchive, ThreadIDs: largeIDs}); err != nil {
+		t.Fatal(err)
+	}
+	r.exec.Drain(ctx)
+	r.prov.mu.Lock()
+	gotMsgs := append([]string(nil), r.prov.lastCtxMsgs...)
+	r.prov.mu.Unlock()
+	sort.Strings(gotMsgs)
+	sort.Strings(wantMsgs)
+	if !reflect.DeepEqual(gotMsgs, wantMsgs) {
+		t.Fatalf(">5 threads ThreadMessageIDs = %v, want %v", gotMsgs, wantMsgs)
 	}
 }

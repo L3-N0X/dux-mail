@@ -74,3 +74,9 @@ type gmailLabelsAPI interface {
 	// newest first (users.threads.list with labelIds).
 	ListLabelThreads(ctx context.Context, labelID, pageToken string, pageSize int) (ids []string, nextPageToken string, err error)
 }
+
+// gmailBatchModifyAPI is an optional extension of gmailAPI for batching
+// label edits across up to 1,000 message IDs per request.
+type gmailBatchModifyAPI interface {
+	BatchModifyMessages(ctx context.Context, messageIDs, addLabels, removeLabels []string) error
+}

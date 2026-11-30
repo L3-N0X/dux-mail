@@ -95,18 +95,19 @@ type flagCall struct {
 }
 
 type fakeProvider struct {
-	mu         gosync.Mutex
-	accountID  string
-	errs       map[string]error // method name → error to return
-	flagCalls  []flagCall
-	archived   [][]string
-	unarchived [][]string
-	trashed    [][]string
-	unspammed  [][]string
-	spammed    [][]string
-	replies    []provider.ReplyDraft
-	composed   []provider.ComposeDraft
-	labelCalls []labelCall
+	mu          gosync.Mutex
+	accountID   string
+	errs        map[string]error // method name → error to return
+	flagCalls   []flagCall
+	archived    [][]string
+	unarchived  [][]string
+	trashed     [][]string
+	unspammed   [][]string
+	spammed     [][]string
+	replies     []provider.ReplyDraft
+	composed    []provider.ComposeDraft
+	labelCalls  []labelCall
+	lastCtxMsgs []string
 }
 
 type labelCall struct {
@@ -146,12 +147,13 @@ func (f *fakeProvider) UpdateLabel(_ context.Context, l provider.Label) (provide
 func (f *fakeProvider) DeleteLabel(context.Context, string) error { return nil }
 func (f *fakeProvider) LabelPalette() []provider.LabelColor       { return nil }
 
-func (f *fakeProvider) ModifyLabels(_ context.Context, ids []string, add, remove []string) error {
+func (f *fakeProvider) ModifyLabels(ctx context.Context, ids []string, add, remove []string) error {
 	if err := f.errFor("ModifyLabels"); err != nil {
 		return err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lastCtxMsgs = provider.ThreadMessageIDsFromContext(ctx)
 	f.labelCalls = append(f.labelCalls, labelCall{ids: ids, add: add, remove: remove})
 	return nil
 }
@@ -166,6 +168,7 @@ func (f *fakeProvider) ModifyFlags(ctx context.Context, ids []string, add, remov
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lastCtxMsgs = provider.ThreadMessageIDsFromContext(ctx)
 	f.flagCalls = append(f.flagCalls, flagCall{ids: ids, add: add, remove: remove})
 	return nil
 }
@@ -176,6 +179,7 @@ func (f *fakeProvider) Archive(ctx context.Context, ids []string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lastCtxMsgs = provider.ThreadMessageIDsFromContext(ctx)
 	f.archived = append(f.archived, ids)
 	return nil
 }

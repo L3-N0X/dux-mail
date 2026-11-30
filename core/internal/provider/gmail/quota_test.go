@@ -30,7 +30,17 @@ func fakeQuota() (*quotaGate, *[]time.Duration) {
 func TestQuotaPacesByCostAndHonorsCooldown(t *testing.T) {
 	q, sleeps := fakeQuota()
 	ctx := context.Background()
-	for _, cost := range []int{40, 20, 10} {
+	// Drain the 600-unit burst immediately (5 x 120 = 600).
+	for i := 0; i < 5; i++ {
+		if err := q.wait(ctx, 120, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*sleeps) != 0 {
+		t.Fatalf("burst should not sleep: %v", *sleeps)
+	}
+	// Post-burst waits pace at 80 units/second: 80 -> 1s, 40 -> 0.5s.
+	for _, cost := range []int{80, 40} {
 		if err := q.wait(ctx, cost, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +95,7 @@ func TestReadRetriesAreBoundedAndCancellable(t *testing.T) {
 	q, sleeps := fakeQuota()
 	r := &realAPI{quota: q}
 	calls := 0
-	_, err := readCall(context.Background(), r, 40, func() (*int, error) { calls++; return nil, &googleapi.Error{Code: 429} })
+	_, err := readCall(context.Background(), r, 40, usageBucketMedium, func() (*int, error) { calls++; return nil, &googleapi.Error{Code: 429} })
 	if err == nil || calls < 2 || calls > maxReadRetries+1 {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}
@@ -100,7 +110,7 @@ func TestReadRetriesAreBoundedAndCancellable(t *testing.T) {
 	calls = 0
 	q, _ = fakeQuota()
 	r.quota = q
-	_, err = readCall(ctx, r, 40, func() (*int, error) { calls++; cancel(); return nil, &googleapi.Error{Code: 429} })
+	_, err = readCall(ctx, r, 40, usageBucketMedium, func() (*int, error) { calls++; cancel(); return nil, &googleapi.Error{Code: 429} })
 	if !errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}

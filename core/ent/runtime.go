@@ -211,4 +211,8 @@ func init() {
 	threadDescHasAttachments := threadFields[12].Descriptor()
 	// thread.DefaultHasAttachments holds the default value on creation for the has_attachments field.
 	thread.DefaultHasAttachments = threadDescHasAttachments.Default.(bool)
+	// threadDescLastSender is the schema descriptor for last_sender field.
+	threadDescLastSender := threadFields[13].Descriptor()
+	// thread.DefaultLastSender holds the default value on creation for the last_sender field.
+	thread.DefaultLastSender = threadDescLastSender.Default.(string)
 }

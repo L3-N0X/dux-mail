@@ -80,3 +80,37 @@ func TestConcurrentSyncAndFullResetAreSerialized(t *testing.T) {
 		t.Fatalf("full cursor %q", cursor)
 	}
 }
+
+func TestEngineAccountIntervalAdaptsWhenIdle(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	acct := mkAccount(t, db)
+
+	idle := false
+	e := NewEngine(db, bus.New(), nil, regMap{}, nil, nil)
+	e.IsIdle = func() bool { return idle }
+
+	if got := e.accountInterval(acct); got != DefaultPollInterval {
+		t.Fatalf("active default interval = %v, want %v", got, DefaultPollInterval)
+	}
+	idle = true
+	if got := e.accountInterval(acct); got != 3*time.Minute {
+		t.Fatalf("idle default interval = %v, want 3m", got)
+	}
+
+	acctCap, err := db.Account.UpdateOne(acct).SetConfig(map[string]any{"pollSeconds": float64(120)}).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.accountInterval(acctCap); got != 5*time.Minute {
+		t.Fatalf("idle 120s capped interval = %v, want 5m", got)
+	}
+
+	acctLong, err := db.Account.UpdateOne(acct).SetConfig(map[string]any{"pollSeconds": float64(600)}).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.accountInterval(acctLong); got != 10*time.Minute {
+		t.Fatalf("idle 600s interval should not shrink, got %v", got)
+	}
+}

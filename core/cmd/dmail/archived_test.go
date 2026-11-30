@@ -82,3 +82,68 @@ func TestArchivedPagesAdvanceAccountsIndependently(t *testing.T) {
 		t.Fatal("invalid account accepted")
 	}
 }
+
+type parallelArchiveProvider struct {
+	provider.Provider
+	started chan struct{}
+	release chan struct{}
+	unknown []string
+}
+
+func (p *parallelArchiveProvider) ArchivedPage(ctx context.Context, _ string) (provider.Changes, string, error) {
+	p.started <- struct{}{}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return provider.Changes{}, "", ctx.Err()
+	}
+	p.unknown = provider.FilterUnknownThreads(ctx, []string{"cached-1", "fresh-1"})
+	return provider.Changes{Backfill: true}, "", nil
+}
+
+func TestFetchHistoryParallelAndSkipsKnownThreads(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	db, err := repo.OpenFile(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := db.Account.Create().SetType("gmail").SetEmail("a@example.org").SaveX(ctx)
+	b := db.Account.Create().SetType("gmail").SetEmail("b@example.org").SaveX(ctx)
+	cached := db.Thread.Create().SetAccount(a).SetProviderThreadID("cached-1").
+		SetSubject("old").SetLastMessageAt(time.Unix(1000, 0).UTC()).SaveX(ctx)
+
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	pa := &parallelArchiveProvider{started: started, release: release}
+	pb := &parallelArchiveProvider{started: started, release: release}
+	d := &daemon{db: db, repo: repo.New(db), bus: bus.New(), registry: newRegistry(nil, db)}
+	d.registry.providers[a.ID] = pa
+	d.registry.providers[b.ID] = pb
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.fetchArchived(ctx, map[string]any{})
+		done <- err
+	}()
+	// Both accounts enter ArchivedPage before either is released -> true parallelism.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("accounts did not start in parallel")
+		}
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(pa.unknown) != 1 || pa.unknown[0] != "fresh-1" {
+		t.Fatalf("pa unknown = %v, want [fresh-1]", pa.unknown)
+	}
+	updated := db.Thread.GetX(ctx, cached.ID)
+	if updated.HistoryLoadedAt == nil {
+		t.Fatal("expected HistoryLoadedAt touched on skipped cached thread")
+	}
+}

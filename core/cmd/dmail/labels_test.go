@@ -408,7 +408,7 @@ func TestFetchLabelPagesEachAccountByItsOwnID(t *testing.T) {
 	}
 }
 
-func TestRefreshLabelsIfStaleHonoursTenMinuteWindow(t *testing.T) {
+func TestRefreshLabelsIfStaleHonoursSixtyMinuteWindow(t *testing.T) {
 	r := newLabelRig(t)
 	r.pa.labels = append(r.pa.labels, provider.Label{ID: "Label_3", Name: "Later"})
 	r.d.refreshLabelsIfStale(context.Background(), r.a.ID) // refreshed just now by the rig: no-op
@@ -418,6 +418,13 @@ func TestRefreshLabelsIfStaleHonoursTenMinuteWindow(t *testing.T) {
 		t.Fatalf("fresh catalog was refreshed again: %+v", views)
 	}
 	r.d.labelsAt.Store(r.a.ID, time.Now().Add(-11*time.Minute))
+	r.d.refreshLabelsIfStale(context.Background(), r.a.ID) // 11m < 60m: still fresh
+	time.Sleep(50 * time.Millisecond)
+	views, _ = r.d.repo.Labels(context.Background(), &r.a.ID)
+	if len(views) != 2 {
+		t.Fatalf("11m catalog refreshed before 60m TTL: %+v", views)
+	}
+	r.d.labelsAt.Store(r.a.ID, time.Now().Add(-61*time.Minute))
 	r.d.refreshLabelsIfStale(context.Background(), r.a.ID)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

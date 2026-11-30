@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"time"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqljson"
@@ -53,20 +54,10 @@ func (r *Repo) ListThreads(ctx context.Context, f ThreadFilter) ([]models.Thread
 	q := r.client.Thread.Query().WithAccount()
 	if f.SentOnly {
 		q = q.WithMessages(func(m *ent.MessageQuery) {
-			m.Where(message.IsSentEQ(true)).Select(message.FieldID, message.FieldDate, message.FieldSnippet, message.FieldTo).Order(ent.Desc(message.FieldDate))
+			m.Where(message.IsSentEQ(true)).Select(message.FieldID, message.FieldDate, message.FieldSnippet, message.FieldTo).Order(ent.Desc(message.FieldDate), ent.Desc(message.FieldID))
 		})
-		q = q.Where(thread.HasMessagesWith(message.IsSentEQ(true))).Order(func(s *sql.Selector) {
-			m := sql.Table(message.Table).As("sent_message")
-			latest := sql.Select(sql.Max(m.C(message.FieldDate))).From(m).Where(sql.And(
-				sql.ColumnsEQ(m.C(message.ThreadColumn), s.C(thread.FieldID)), sql.EQ(m.C(message.FieldIsSent), true)))
-			query, args := latest.Query()
-			s.OrderExpr(sql.Expr("("+query+") DESC", args...))
-		}, ent.Desc(thread.FieldID))
+		q = q.Where(thread.LastSentAtNotNil()).Order(ent.Desc(thread.FieldLastSentAt), ent.Desc(thread.FieldID))
 	} else {
-		q = q.WithMessages(func(m *ent.MessageQuery) {
-			m.Select(message.FieldID, message.FieldDate, message.FieldFrom).
-				Order(ent.Desc(message.FieldDate), ent.Desc(message.FieldID))
-		})
 		if f.SnoozedOnly {
 			q = q.Order(ent.Asc(thread.FieldSnoozedUntil), ent.Desc(thread.FieldLastMessageAt), ent.Desc(thread.FieldID))
 		} else {
@@ -147,18 +138,14 @@ func (r *Repo) ListThreads(ctx context.Context, f ThreadFilter) ([]models.Thread
 	out := make([]models.ThreadSummary, 0, len(rows))
 	for _, t := range rows {
 		summary := threadSummary(t)
-		if f.SentOnly && len(t.Edges.Messages) > 0 {
-			sent := t.Edges.Messages[0]
-			summary.LastMessageAt = sent.Date
-			summary.Snippet = sent.Snippet
-			if len(sent.To) > 0 {
-				summary.Participants = sent.To
-			}
-		} else if !f.SentOnly {
-			for _, m := range t.Edges.Messages {
-				if m.From != "" {
-					summary.LastSender = m.From
-					break
+		if f.SentOnly {
+			summary.LastSender = ""
+			if len(t.Edges.Messages) > 0 {
+				sent := t.Edges.Messages[0]
+				summary.LastMessageAt = sent.Date
+				summary.Snippet = sent.Snippet
+				if len(sent.To) > 0 {
+					summary.Participants = sent.To
 				}
 			}
 		}
@@ -273,6 +260,7 @@ func threadSummary(t *ent.Thread) models.ThreadSummary {
 		Subject:          t.Subject,
 		Snippet:          t.Snippet,
 		LastMessageAt:    t.LastMessageAt,
+		LastSender:       t.LastSender,
 		Participants:     t.Participants,
 		Unread:           t.Unread,
 		Starred:          t.Starred,
@@ -286,4 +274,90 @@ func threadSummary(t *ent.Thread) models.ThreadSummary {
 		s.AccountID = t.Edges.Account.ID.String()
 	}
 	return s
+}
+
+const threadQueryChunkSize = 200
+
+// ExistingThreadIDs returns the subset of providerIDs already cached for accountID.
+func (r *Repo) ExistingThreadIDs(ctx context.Context, accountID uuid.UUID, providerIDs []string) (map[string]bool, error) {
+	return r.existingThreadIDsWhere(ctx, accountID, providerIDs)
+}
+
+// ExistingSentThreadIDs returns the subset of providerIDs that already have at least one cached sent message.
+func (r *Repo) ExistingSentThreadIDs(ctx context.Context, accountID uuid.UUID, providerIDs []string) (map[string]bool, error) {
+	return r.existingThreadIDsWhere(ctx, accountID, providerIDs, thread.LastSentAtNotNil())
+}
+
+// ExistingLabelThreadIDs returns the subset of providerIDs already cached with providerLabelID.
+func (r *Repo) ExistingLabelThreadIDs(ctx context.Context, accountID uuid.UUID, providerLabelID string, providerIDs []string) (map[string]bool, error) {
+	return r.existingThreadIDsWhere(ctx, accountID, providerIDs, func(s *sql.Selector) {
+		s.Where(sqljson.ValueContains(thread.FieldLabels, providerLabelID))
+	})
+}
+
+func (r *Repo) existingThreadIDsWhere(ctx context.Context, accountID uuid.UUID, providerIDs []string, extra ...predicate.Thread) (map[string]bool, error) {
+	known := make(map[string]bool, len(providerIDs))
+	if len(providerIDs) == 0 {
+		return known, nil
+	}
+	for start := 0; start < len(providerIDs); start += threadQueryChunkSize {
+		end := min(start+threadQueryChunkSize, len(providerIDs))
+		q := r.client.Thread.Query().
+			Where(thread.HasAccountWith(account.IDEQ(accountID)), thread.ProviderThreadIDIn(providerIDs[start:end]...))
+		if len(extra) > 0 {
+			q = q.Where(extra...)
+		}
+		rows, err := q.Select(thread.FieldProviderThreadID).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			known[row.ProviderThreadID] = true
+		}
+	}
+	return known, nil
+}
+
+// TouchHistoryLoadedAt refreshes the retention timestamp on cached threads skipped during history backfill.
+func (r *Repo) TouchHistoryLoadedAt(ctx context.Context, accountID uuid.UUID, providerIDs []string, at time.Time) error {
+	if len(providerIDs) == 0 {
+		return nil
+	}
+	for start := 0; start < len(providerIDs); start += threadQueryChunkSize {
+		end := min(start+threadQueryChunkSize, len(providerIDs))
+		if _, err := r.client.Thread.Update().
+			Where(thread.HasAccountWith(account.IDEQ(accountID)), thread.ProviderThreadIDIn(providerIDs[start:end]...)).
+			SetHistoryLoadedAt(at).
+			Save(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ThreadMessageIDs returns the cached provider message IDs belonging to providerThreadIDs.
+func (r *Repo) ThreadMessageIDs(ctx context.Context, accountID uuid.UUID, providerThreadIDs []string) ([]string, error) {
+	if len(providerThreadIDs) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(providerThreadIDs))
+	for start := 0; start < len(providerThreadIDs); start += threadQueryChunkSize {
+		end := min(start+threadQueryChunkSize, len(providerThreadIDs))
+		rows, err := r.client.Message.Query().
+			Where(message.HasThreadWith(
+				thread.HasAccountWith(account.IDEQ(accountID)),
+				thread.ProviderThreadIDIn(providerThreadIDs[start:end]...),
+			)).
+			Select(message.FieldProviderMessageID).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.ProviderMessageID != "" {
+				out = append(out, row.ProviderMessageID)
+			}
+		}
+	}
+	return out, nil
 }

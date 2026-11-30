@@ -6,20 +6,51 @@ package repo
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"strings"
+	"sync"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
 
 	"github.com/arqueon/dux-mail/core/ent"
 
-	_ "modernc.org/sqlite"
+	sqlite "modernc.org/sqlite"
 )
+
+var (
+	registerFuncsOnce sync.Once
+	registerFuncsErr  error
+)
+
+func registerSQLiteFuncs() error {
+	registerFuncsOnce.Do(func() {
+		registerFuncsErr = sqlite.RegisterDeterministicScalarFunction(
+			"utf8_lower",
+			1,
+			func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+				if len(args) == 0 || args[0] == nil {
+					return nil, nil
+				}
+				switch v := args[0].(type) {
+				case string:
+					return strings.ToLower(v), nil
+				case []byte:
+					return strings.ToLower(string(v)), nil
+				default:
+					return strings.ToLower(fmt.Sprint(v)), nil
+				}
+			},
+		)
+	})
+	return registerFuncsErr
+}
 
 // OpenFile opens (creating if needed) the SQLite database at path and
 // runs schema migration.
 func OpenFile(ctx context.Context, path string) (*ent.Client, error) {
-	dsn := fmt.Sprintf("file:%s?cache=shared&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", path)
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", path)
 	return open(ctx, dsn)
 }
 
@@ -29,6 +60,9 @@ func OpenMemory(ctx context.Context) (*ent.Client, error) {
 }
 
 func open(ctx context.Context, dsn string) (*ent.Client, error) {
+	if err := registerSQLiteFuncs(); err != nil {
+		return nil, fmt.Errorf("register sqlite funcs: %w", err)
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -42,6 +76,10 @@ func open(ctx context.Context, dsn string) (*ent.Client, error) {
 	if err := migrateSearch(ctx, db); err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("migrate search: %w", err)
+	}
+	if err := migrateThreadDenorm(ctx, db); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("migrate denorm: %w", err)
 	}
 	return client, nil
 }

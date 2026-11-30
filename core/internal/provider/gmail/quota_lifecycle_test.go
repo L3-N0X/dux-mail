@@ -47,12 +47,16 @@ func TestReloadPreservesAccountCooldownAndPacing(t *testing.T) {
 	if _, _, err := first.GetProfile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if err := first.waitQuota(context.Background(), quotaBurstUnits-1); err != nil {
+		t.Fatal(err)
+	}
 	rebuilt := build(id, false)
 	if _, _, err := rebuilt.GetProfile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(*sleeps) != 1 || (*sleeps)[0] != time.Second/quotaUnitsPerSecond {
-		t.Fatalf("pacing lost across reload: %v", *sleeps)
+	wantDelay := time.Duration((int64(time.Second) + quotaUnitsPerSecond - 1) / quotaUnitsPerSecond)
+	if len(*sleeps) != 1 || (*sleeps)[0] != wantDelay {
+		t.Fatalf("pacing lost across reload: %v (want %v)", *sleeps, wantDelay)
 	}
 	limited := build(id, true)
 	_, _, err := limited.GetProfile(context.Background())

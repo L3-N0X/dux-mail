@@ -175,6 +175,34 @@ func (_c *ThreadCreate) SetNillableHasAttachments(v *bool) *ThreadCreate {
 	return _c
 }
 
+// SetLastSender sets the "last_sender" field.
+func (_c *ThreadCreate) SetLastSender(v string) *ThreadCreate {
+	_c.mutation.SetLastSender(v)
+	return _c
+}
+
+// SetNillableLastSender sets the "last_sender" field if the given value is not nil.
+func (_c *ThreadCreate) SetNillableLastSender(v *string) *ThreadCreate {
+	if v != nil {
+		_c.SetLastSender(*v)
+	}
+	return _c
+}
+
+// SetLastSentAt sets the "last_sent_at" field.
+func (_c *ThreadCreate) SetLastSentAt(v time.Time) *ThreadCreate {
+	_c.mutation.SetLastSentAt(v)
+	return _c
+}
+
+// SetNillableLastSentAt sets the "last_sent_at" field if the given value is not nil.
+func (_c *ThreadCreate) SetNillableLastSentAt(v *time.Time) *ThreadCreate {
+	if v != nil {
+		_c.SetLastSentAt(*v)
+	}
+	return _c
+}
+
 // SetAccountID sets the "account" edge to the Account entity by ID.
 func (_c *ThreadCreate) SetAccountID(id uuid.UUID) *ThreadCreate {
 	_c.mutation.SetAccountID(id)
@@ -272,6 +300,10 @@ func (_c *ThreadCreate) defaults() {
 		v := thread.DefaultHasAttachments
 		_c.mutation.SetHasAttachments(v)
 	}
+	if _, ok := _c.mutation.LastSender(); !ok {
+		v := thread.DefaultLastSender
+		_c.mutation.SetLastSender(v)
+	}
 }
 
 // check runs all checks and user-defined validators on the builder.
@@ -308,6 +340,9 @@ func (_c *ThreadCreate) check() error {
 	}
 	if _, ok := _c.mutation.HasAttachments(); !ok {
 		return &ValidationError{Name: "has_attachments", err: errors.New(`ent: missing required field "Thread.has_attachments"`)}
+	}
+	if _, ok := _c.mutation.LastSender(); !ok {
+		return &ValidationError{Name: "last_sender", err: errors.New(`ent: missing required field "Thread.last_sender"`)}
 	}
 	if len(_c.mutation.AccountIDs()) == 0 {
 		return &ValidationError{Name: "account", err: errors.New(`ent: missing required edge "Thread.account"`)}
@@ -390,6 +425,14 @@ func (_c *ThreadCreate) createSpec() (*Thread, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.HasAttachments(); ok {
 		_spec.SetField(thread.FieldHasAttachments, field.TypeBool, value)
 		_node.HasAttachments = value
+	}
+	if value, ok := _c.mutation.LastSender(); ok {
+		_spec.SetField(thread.FieldLastSender, field.TypeString, value)
+		_node.LastSender = value
+	}
+	if value, ok := _c.mutation.LastSentAt(); ok {
+		_spec.SetField(thread.FieldLastSentAt, field.TypeTime, value)
+		_node.LastSentAt = &value
 	}
 	if nodes := _c.mutation.AccountIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -650,6 +693,36 @@ func (u *ThreadUpsert) UpdateHasAttachments() *ThreadUpsert {
 	return u
 }
 
+// SetLastSender sets the "last_sender" field.
+func (u *ThreadUpsert) SetLastSender(v string) *ThreadUpsert {
+	u.Set(thread.FieldLastSender, v)
+	return u
+}
+
+// UpdateLastSender sets the "last_sender" field to the value that was provided on create.
+func (u *ThreadUpsert) UpdateLastSender() *ThreadUpsert {
+	u.SetExcluded(thread.FieldLastSender)
+	return u
+}
+
+// SetLastSentAt sets the "last_sent_at" field.
+func (u *ThreadUpsert) SetLastSentAt(v time.Time) *ThreadUpsert {
+	u.Set(thread.FieldLastSentAt, v)
+	return u
+}
+
+// UpdateLastSentAt sets the "last_sent_at" field to the value that was provided on create.
+func (u *ThreadUpsert) UpdateLastSentAt() *ThreadUpsert {
+	u.SetExcluded(thread.FieldLastSentAt)
+	return u
+}
+
+// ClearLastSentAt clears the value of the "last_sent_at" field.
+func (u *ThreadUpsert) ClearLastSentAt() *ThreadUpsert {
+	u.SetNull(thread.FieldLastSentAt)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -890,6 +963,41 @@ func (u *ThreadUpsertOne) SetHasAttachments(v bool) *ThreadUpsertOne {
 func (u *ThreadUpsertOne) UpdateHasAttachments() *ThreadUpsertOne {
 	return u.Update(func(s *ThreadUpsert) {
 		s.UpdateHasAttachments()
+	})
+}
+
+// SetLastSender sets the "last_sender" field.
+func (u *ThreadUpsertOne) SetLastSender(v string) *ThreadUpsertOne {
+	return u.Update(func(s *ThreadUpsert) {
+		s.SetLastSender(v)
+	})
+}
+
+// UpdateLastSender sets the "last_sender" field to the value that was provided on create.
+func (u *ThreadUpsertOne) UpdateLastSender() *ThreadUpsertOne {
+	return u.Update(func(s *ThreadUpsert) {
+		s.UpdateLastSender()
+	})
+}
+
+// SetLastSentAt sets the "last_sent_at" field.
+func (u *ThreadUpsertOne) SetLastSentAt(v time.Time) *ThreadUpsertOne {
+	return u.Update(func(s *ThreadUpsert) {
+		s.SetLastSentAt(v)
+	})
+}
+
+// UpdateLastSentAt sets the "last_sent_at" field to the value that was provided on create.
+func (u *ThreadUpsertOne) UpdateLastSentAt() *ThreadUpsertOne {
+	return u.Update(func(s *ThreadUpsert) {
+		s.UpdateLastSentAt()
+	})
+}
+
+// ClearLastSentAt clears the value of the "last_sent_at" field.
+func (u *ThreadUpsertOne) ClearLastSentAt() *ThreadUpsertOne {
+	return u.Update(func(s *ThreadUpsert) {
+		s.ClearLastSentAt()
 	})
 }
 
@@ -1297,6 +1405,41 @@ func (u *ThreadUpsertBulk) SetHasAttachments(v bool) *ThreadUpsertBulk {
 func (u *ThreadUpsertBulk) UpdateHasAttachments() *ThreadUpsertBulk {
 	return u.Update(func(s *ThreadUpsert) {
 		s.UpdateHasAttachments()
+	})
+}
+
+// SetLastSender sets the "last_sender" field.
+func (u *ThreadUpsertBulk) SetLastSender(v string) *ThreadUpsertBulk {
+	return u.Update(func(s *ThreadUpsert) {
+		s.SetLastSender(v)
+	})
+}
+
+// UpdateLastSender sets the "last_sender" field to the value that was provided on create.
+func (u *ThreadUpsertBulk) UpdateLastSender() *ThreadUpsertBulk {
+	return u.Update(func(s *ThreadUpsert) {
+		s.UpdateLastSender()
+	})
+}
+
+// SetLastSentAt sets the "last_sent_at" field.
+func (u *ThreadUpsertBulk) SetLastSentAt(v time.Time) *ThreadUpsertBulk {
+	return u.Update(func(s *ThreadUpsert) {
+		s.SetLastSentAt(v)
+	})
+}
+
+// UpdateLastSentAt sets the "last_sent_at" field to the value that was provided on create.
+func (u *ThreadUpsertBulk) UpdateLastSentAt() *ThreadUpsertBulk {
+	return u.Update(func(s *ThreadUpsert) {
+		s.UpdateLastSentAt()
+	})
+}
+
+// ClearLastSentAt clears the value of the "last_sent_at" field.
+func (u *ThreadUpsertBulk) ClearLastSentAt() *ThreadUpsertBulk {
+	return u.Update(func(s *ThreadUpsert) {
+		s.ClearLastSentAt()
 	})
 }
 

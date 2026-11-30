@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,6 +28,7 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/mailmime"
 	"github.com/arqueon/dux-mail/core/internal/paths"
 	"github.com/arqueon/dux-mail/core/internal/provider"
+	"github.com/arqueon/dux-mail/core/internal/provider/gmail"
 	dsync "github.com/arqueon/dux-mail/core/internal/sync"
 	"github.com/arqueon/dux-mail/core/models"
 	"github.com/arqueon/dux-mail/core/repo"
@@ -37,7 +39,7 @@ func parseUUID(s string) (uuid.UUID, error) { return uuid.Parse(s) }
 // registerIPC wires every daemon-side method. Mutations flow through the
 // queue; reads go through repo.
 func (d *daemon) registerIPC(srv *ipc.Server) {
-	deps := server.Deps{Repo: d.repo, Version: Version, DND: d.dnd.Load}
+	deps := server.Deps{Repo: d.repo, Version: Version, DND: d.dnd.Load, APIUsage: gmail.UsageSnapshot}
 
 	srv.Register("accounts.list", func(ctx context.Context, _ map[string]any) (any, error) {
 		return d.accountViews(ctx)
@@ -45,6 +47,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	d.registerLabelIPC(srv)
 
 	srv.Register("threads.list", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		f := repo.ThreadFilter{}
 		f.UnreadOnly, _ = p["unread"].(bool)
 		f.Starred, _ = p["starred"].(bool)
@@ -92,6 +95,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	})
 
 	srv.Register("threads.get", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		id, err := intParam(p, "id")
 		if err != nil {
 			return nil, err
@@ -101,6 +105,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 
 	// threads.previewOpened drives the mark-read-on-preview hook.
 	srv.Register("threads.previewOpened", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		if !d.settings.Get().MarkReadOnPreview {
 			return "ok", nil
 		}
@@ -127,6 +132,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	}
 
 	srv.Register("ops.snooze", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		until, err := timeParam(p, "until")
 		if err != nil {
 			return nil, err
@@ -138,10 +144,12 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	// snoozePreset/snoozeMinutes) — the time math stays server-side so
 	// bar widgets don't reimplement it.
 	srv.Register("ops.snoozePreset", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		return "ok", d.enqueueThreadOp(ctx, p, dsync.OpSnooze, dsync.OpPayload{Snooze: &dsync.SnoozePayload{Until: d.settings.Get().SnoozeUntil(time.Now()), MarkUnread: true}})
 	})
 
 	srv.Register("ops.reply", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		id, err := intParam(p, "id")
 		if err != nil {
 			return nil, err
@@ -196,6 +204,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	})
 
 	srv.Register("ops.compose", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		accountStr, _ := p["account"].(string)
 		accountID, err := uuid.Parse(accountStr)
 		if err != nil {
@@ -459,6 +468,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	// the quoted original. Plain text only — attachments stay in the
 	// webmail, same as reply.
 	srv.Register("ops.forward", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		id, err := intParam(p, "id")
 		if err != nil {
 			return nil, err
@@ -559,12 +569,14 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	})
 
 	srv.Register("ui.show", func(ctx context.Context, _ map[string]any) (any, error) {
+		d.touchActivity()
 		if !d.ensureUIVisible() {
 			d.bus.Publish("ui.show", nil)
 		}
 		return "ok", nil
 	})
 	srv.Register("ui.toggle", func(ctx context.Context, _ map[string]any) (any, error) {
+		d.touchActivity()
 		if !d.ensureUIVisible() {
 			d.bus.Publish("ui.toggle", nil)
 		}
@@ -573,6 +585,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	// ui.compose shows the window with the compose modal open (bar
 	// widgets and scripts: `dmail ipc` or the plugin popout).
 	srv.Register("ui.compose", func(ctx context.Context, _ map[string]any) (any, error) {
+		d.touchActivity()
 		d.ensureUIVisible()
 		d.bus.Publish("ui.compose", nil)
 		return "ok", nil
@@ -581,6 +594,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	// optional reply intent opens the existing quick-reply composer; older
 	// daemons ignore that extra parameter and still open the thread safely.
 	srv.Register("ui.showThread", func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		id, err := intParam(p, "id")
 		if err != nil {
 			return nil, err
@@ -745,6 +759,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 // by local thread IDs ({ids: [int]}).
 func (d *daemon) simpleOpHandler(opType dsync.OpType) ipc.Handler {
 	return func(ctx context.Context, p map[string]any) (any, error) {
+		d.touchActivity()
 		return "ok", d.enqueueThreadOp(ctx, p, opType, dsync.OpPayload{})
 	}
 }
@@ -845,25 +860,83 @@ func timeParam(p map[string]any, key string) (time.Time, error) {
 	return t, nil
 }
 
+const (
+	idleThreshold        = 15 * time.Minute
+	remoteSearchCacheTTL = 2 * time.Minute
+)
+
+type remoteSearchEntry struct {
+	fetchedAt time.Time
+	ingested  int
+}
+
+func (d *daemon) touchActivity() {
+	d.lastActivity.Store(time.Now().UnixNano())
+}
+
+func (d *daemon) isIdle() bool {
+	last := d.lastActivity.Load()
+	if last == 0 {
+		return false
+	}
+	return time.Since(time.Unix(0, last)) > idleThreshold
+}
+
+func knownThreadsCtx(lookup func(context.Context, []string) (map[string]bool, error), rp *repo.Repo, acct uuid.UUID) func(context.Context) context.Context {
+	return func(ctx context.Context) context.Context {
+		return provider.WithKnownThreads(ctx, func(ctx context.Context, ids []string) (map[string]bool, error) {
+			known, err := lookup(ctx, ids)
+			if err != nil {
+				return nil, err
+			}
+			if len(known) > 0 {
+				touched := make([]string, 0, len(known))
+				for id := range known {
+					touched = append(touched, id)
+				}
+				_ = rp.TouchHistoryLoadedAt(ctx, acct, touched, time.Now().UTC())
+			}
+			return known, nil
+		})
+	}
+}
+
 func (d *daemon) searchRemote(ctx context.Context, p map[string]any) (any, error) {
+	d.touchActivity()
 	query, _ := p["query"].(string)
 	if strings.TrimSpace(query) == "" {
 		return nil, fmt.Errorf("empty query")
 	}
 	wanted, _ := p["account"].(string)
+	limit := 100
+	if val, ok := p["limit"].(float64); ok && val > 0 {
+		limit = int(val)
+	}
 
 	accounts, err := d.repo.Accounts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rec := dsync.NewReconciler(d.db, d.bus)
-	found := 0
-	searched := 0
-	var failures []error
+
+	type searchJob struct {
+		acctID   uuid.UUID
+		email    string
+		cacheKey string
+		searcher provider.RemoteSearcher
+		cached   bool
+		ingested int
+		changes  provider.Changes
+		err      error
+	}
+
+	var jobs []searchJob
+	normQuery := strings.ToLower(strings.TrimSpace(query))
+	now := time.Now()
+	d.remoteSearchMu.Lock()
+	if d.remoteSearchCache == nil {
+		d.remoteSearchCache = map[string]remoteSearchEntry{}
+	}
 	for _, a := range accounts {
-		if ctx.Err() != nil {
-			return nil, errors.Join(append(failures, ctx.Err())...)
-		}
 		if wanted != "" && a.ID != wanted {
 			continue
 		}
@@ -879,23 +952,61 @@ func (d *daemon) searchRemote(ctx context.Context, p map[string]any) (any, error
 		if !ok {
 			continue // provider can't search remotely; local cache only
 		}
-		searched++
-		limit := 100
-		if val, ok := p["limit"].(float64); ok && val > 0 {
-			limit = int(val)
+		key := fmt.Sprintf("%s\x00%d\x00%s", id.String(), limit, normQuery)
+		job := searchJob{acctID: id, email: a.Email, cacheKey: key, searcher: searcher}
+		if entry, ok := d.remoteSearchCache[key]; ok && now.Sub(entry.fetchedAt) < remoteSearchCacheTTL {
+			job.cached = true
+			job.ingested = entry.ingested
 		}
-		changes, err := searcher.SearchRemote(ctx, query, limit)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", a.Email, err))
+		jobs = append(jobs, job)
+	}
+	d.remoteSearchMu.Unlock()
+
+	if len(jobs) == 0 {
+		return nil, fmt.Errorf("no account supports remote search")
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	var wg sync.WaitGroup
+	for i := range jobs {
+		if jobs[i].cached {
 			continue
 		}
-		if err := rec.Apply(ctx, id, changes); err != nil {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			acctID := jobs[idx].acctID
+			wrap := knownThreadsCtx(func(ctx context.Context, ids []string) (map[string]bool, error) {
+				return d.repo.ExistingThreadIDs(ctx, acctID, ids)
+			}, d.repo, acctID)
+			jobs[idx].changes, jobs[idx].err = jobs[idx].searcher.SearchRemote(wrap(ctx), query, limit)
+		}(i)
+	}
+	wg.Wait()
+
+	rec := dsync.NewReconciler(d.db, d.bus)
+	found := 0
+	var failures []error
+	finishedAt := time.Now()
+	for _, j := range jobs {
+		if j.cached {
+			found += j.ingested
+			continue
+		}
+		if j.err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", j.email, j.err))
+			continue
+		}
+		if err := rec.Apply(ctx, j.acctID, j.changes); err != nil {
 			return nil, err
 		}
-		found += len(changes.Upserted)
-	}
-	if searched == 0 {
-		return nil, fmt.Errorf("no account supports remote search")
+		ingested := len(j.changes.Upserted)
+		found += ingested
+		d.remoteSearchMu.Lock()
+		d.remoteSearchCache[j.cacheKey] = remoteSearchEntry{fetchedAt: finishedAt, ingested: ingested}
+		d.remoteSearchMu.Unlock()
 	}
 	return map[string]any{"ingested": found}, errors.Join(failures...)
 }

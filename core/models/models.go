@@ -96,12 +96,28 @@ type QueueStats struct {
 	Failed   int `json:"failed"`
 }
 
+// AccountAPIUsage counts provider requests per billing/quota bucket for the UTC day.
+type AccountAPIUsage struct {
+	Light   int `json:"light"`
+	Medium  int `json:"medium"`
+	Premium int `json:"premium"`
+	Total   int `json:"total"`
+}
+
+// APIUsageStats summarizes daily provider API usage by account and overall.
+type APIUsageStats struct {
+	Date     string                     `json:"date"`
+	Accounts map[string]AccountAPIUsage `json:"accounts"`
+	Total    AccountAPIUsage            `json:"total"`
+}
+
 type DaemonStatus struct {
-	Version  string        `json:"version"`
-	Accounts []AccountView `json:"accounts"`
-	Unread   int           `json:"unread"`
-	Queue    QueueStats    `json:"queue"`
-	DND      bool          `json:"dnd"`
+	Version  string         `json:"version"`
+	Accounts []AccountView  `json:"accounts"`
+	Unread   int            `json:"unread"`
+	Queue    QueueStats     `json:"queue"`
+	DND      bool           `json:"dnd"`
+	APIUsage *APIUsageStats `json:"apiUsage,omitempty"`
 }
 
 // LabelView is one user label of one account (the cached catalog).

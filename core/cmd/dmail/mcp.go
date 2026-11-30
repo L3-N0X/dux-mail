@@ -49,6 +49,7 @@ func mcpCmd() *cobra.Command {
 				SocketPath: socketFlag,
 				AutoStart:  !noAuto && socketFlag == "",
 			}
+			defer dialer.Close()
 			srv := mcp.NewServer(mcp.Options{
 				Invoker: dialer,
 				Mode:    mode,

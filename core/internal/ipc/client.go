@@ -44,6 +44,14 @@ type rawResponse struct {
 	Error  string          `json:"error"`
 }
 
+// RemoteError represents an application-level error returned by the daemon
+// over a healthy IPC connection.
+type RemoteError struct {
+	Message string
+}
+
+func (e *RemoteError) Error() string { return e.Message }
+
 // Call performs one request/response round trip.
 func (c *Client) Call(method string, params map[string]any) (json.RawMessage, error) {
 	c.nextID++
@@ -58,7 +66,7 @@ func (c *Client) Call(method string, params map[string]any) (json.RawMessage, er
 		return nil, err
 	}
 	if resp.Error != "" {
-		return nil, fmt.Errorf("%s", resp.Error)
+		return nil, &RemoteError{Message: resp.Error}
 	}
 	return resp.Result, nil
 }

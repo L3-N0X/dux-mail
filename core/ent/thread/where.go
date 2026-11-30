@@ -110,6 +110,16 @@ func HasAttachments(v bool) predicate.Thread {
 	return predicate.Thread(sql.FieldEQ(FieldHasAttachments, v))
 }
 
+// LastSender applies equality check predicate on the "last_sender" field. It's identical to LastSenderEQ.
+func LastSender(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldEQ(FieldLastSender, v))
+}
+
+// LastSentAt applies equality check predicate on the "last_sent_at" field. It's identical to LastSentAtEQ.
+func LastSentAt(v time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldEQ(FieldLastSentAt, v))
+}
+
 // ProviderThreadIDEQ applies the EQ predicate on the "provider_thread_id" field.
 func ProviderThreadIDEQ(v string) predicate.Thread {
 	return predicate.Thread(sql.FieldEQ(FieldProviderThreadID, v))
@@ -523,6 +533,121 @@ func HasAttachmentsEQ(v bool) predicate.Thread {
 // HasAttachmentsNEQ applies the NEQ predicate on the "has_attachments" field.
 func HasAttachmentsNEQ(v bool) predicate.Thread {
 	return predicate.Thread(sql.FieldNEQ(FieldHasAttachments, v))
+}
+
+// LastSenderEQ applies the EQ predicate on the "last_sender" field.
+func LastSenderEQ(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldEQ(FieldLastSender, v))
+}
+
+// LastSenderNEQ applies the NEQ predicate on the "last_sender" field.
+func LastSenderNEQ(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldNEQ(FieldLastSender, v))
+}
+
+// LastSenderIn applies the In predicate on the "last_sender" field.
+func LastSenderIn(vs ...string) predicate.Thread {
+	return predicate.Thread(sql.FieldIn(FieldLastSender, vs...))
+}
+
+// LastSenderNotIn applies the NotIn predicate on the "last_sender" field.
+func LastSenderNotIn(vs ...string) predicate.Thread {
+	return predicate.Thread(sql.FieldNotIn(FieldLastSender, vs...))
+}
+
+// LastSenderGT applies the GT predicate on the "last_sender" field.
+func LastSenderGT(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldGT(FieldLastSender, v))
+}
+
+// LastSenderGTE applies the GTE predicate on the "last_sender" field.
+func LastSenderGTE(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldGTE(FieldLastSender, v))
+}
+
+// LastSenderLT applies the LT predicate on the "last_sender" field.
+func LastSenderLT(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldLT(FieldLastSender, v))
+}
+
+// LastSenderLTE applies the LTE predicate on the "last_sender" field.
+func LastSenderLTE(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldLTE(FieldLastSender, v))
+}
+
+// LastSenderContains applies the Contains predicate on the "last_sender" field.
+func LastSenderContains(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldContains(FieldLastSender, v))
+}
+
+// LastSenderHasPrefix applies the HasPrefix predicate on the "last_sender" field.
+func LastSenderHasPrefix(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldHasPrefix(FieldLastSender, v))
+}
+
+// LastSenderHasSuffix applies the HasSuffix predicate on the "last_sender" field.
+func LastSenderHasSuffix(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldHasSuffix(FieldLastSender, v))
+}
+
+// LastSenderEqualFold applies the EqualFold predicate on the "last_sender" field.
+func LastSenderEqualFold(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldEqualFold(FieldLastSender, v))
+}
+
+// LastSenderContainsFold applies the ContainsFold predicate on the "last_sender" field.
+func LastSenderContainsFold(v string) predicate.Thread {
+	return predicate.Thread(sql.FieldContainsFold(FieldLastSender, v))
+}
+
+// LastSentAtEQ applies the EQ predicate on the "last_sent_at" field.
+func LastSentAtEQ(v time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldEQ(FieldLastSentAt, v))
+}
+
+// LastSentAtNEQ applies the NEQ predicate on the "last_sent_at" field.
+func LastSentAtNEQ(v time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldNEQ(FieldLastSentAt, v))
+}
+
+// LastSentAtIn applies the In predicate on the "last_sent_at" field.
+func LastSentAtIn(vs ...time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldIn(FieldLastSentAt, vs...))
+}
+
+// LastSentAtNotIn applies the NotIn predicate on the "last_sent_at" field.
+func LastSentAtNotIn(vs ...time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldNotIn(FieldLastSentAt, vs...))
+}
+
+// LastSentAtGT applies the GT predicate on the "last_sent_at" field.
+func LastSentAtGT(v time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldGT(FieldLastSentAt, v))
+}
+
+// LastSentAtGTE applies the GTE predicate on the "last_sent_at" field.
+func LastSentAtGTE(v time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldGTE(FieldLastSentAt, v))
+}
+
+// LastSentAtLT applies the LT predicate on the "last_sent_at" field.
+func LastSentAtLT(v time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldLT(FieldLastSentAt, v))
+}
+
+// LastSentAtLTE applies the LTE predicate on the "last_sent_at" field.
+func LastSentAtLTE(v time.Time) predicate.Thread {
+	return predicate.Thread(sql.FieldLTE(FieldLastSentAt, v))
+}
+
+// LastSentAtIsNil applies the IsNil predicate on the "last_sent_at" field.
+func LastSentAtIsNil() predicate.Thread {
+	return predicate.Thread(sql.FieldIsNull(FieldLastSentAt))
+}
+
+// LastSentAtNotNil applies the NotNil predicate on the "last_sent_at" field.
+func LastSentAtNotNil() predicate.Thread {
+	return predicate.Thread(sql.FieldNotNull(FieldLastSentAt))
 }
 
 // HasAccount applies the HasEdge predicate on the "account" edge.

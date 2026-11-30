@@ -38,6 +38,10 @@ const (
 	FieldMessageCount = "message_count"
 	// FieldHasAttachments holds the string denoting the has_attachments field in the database.
 	FieldHasAttachments = "has_attachments"
+	// FieldLastSender holds the string denoting the last_sender field in the database.
+	FieldLastSender = "last_sender"
+	// FieldLastSentAt holds the string denoting the last_sent_at field in the database.
+	FieldLastSentAt = "last_sent_at"
 	// EdgeAccount holds the string denoting the account edge name in mutations.
 	EdgeAccount = "account"
 	// EdgeMessages holds the string denoting the messages edge name in mutations.
@@ -76,6 +80,8 @@ var Columns = []string{
 	FieldSnoozedUntil,
 	FieldMessageCount,
 	FieldHasAttachments,
+	FieldLastSender,
+	FieldLastSentAt,
 }
 
 // ForeignKeys holds the SQL foreign-keys that are owned by the "threads"
@@ -118,6 +124,8 @@ var (
 	DefaultMessageCount int
 	// DefaultHasAttachments holds the default value on creation for the "has_attachments" field.
 	DefaultHasAttachments bool
+	// DefaultLastSender holds the default value on creation for the "last_sender" field.
+	DefaultLastSender string
 )
 
 // OrderOption defines the ordering options for the Thread queries.
@@ -181,6 +189,16 @@ func ByMessageCount(opts ...sql.OrderTermOption) OrderOption {
 // ByHasAttachments orders the results by the has_attachments field.
 func ByHasAttachments(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldHasAttachments, opts...).ToFunc()
+}
+
+// ByLastSender orders the results by the last_sender field.
+func ByLastSender(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastSender, opts...).ToFunc()
+}
+
+// ByLastSentAt orders the results by the last_sent_at field.
+func ByLastSentAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastSentAt, opts...).ToFunc()
 }
 
 // ByAccountField orders the results by account field.

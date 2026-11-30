@@ -25,6 +25,7 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/keyring"
 	"github.com/arqueon/dux-mail/core/internal/notify"
 	"github.com/arqueon/dux-mail/core/internal/paths"
+	"github.com/arqueon/dux-mail/core/internal/provider/gmail"
 	"github.com/arqueon/dux-mail/core/internal/rules"
 	"github.com/arqueon/dux-mail/core/internal/settings"
 	dsync "github.com/arqueon/dux-mail/core/internal/sync"
@@ -65,6 +66,10 @@ type daemon struct {
 	// labelsAt records when each account's label catalog was last
 	// refreshed (uuid.UUID → time.Time).
 	labelsAt gosync.Map
+
+	lastActivity      atomic.Int64
+	remoteSearchMu    gosync.Mutex
+	remoteSearchCache map[string]remoteSearchEntry
 }
 
 // runDaemon assembles and runs everything until SIGINT/SIGTERM or
@@ -108,6 +113,7 @@ func runDaemon(shellDir string, hidden bool) error {
 		exit:     cancel,
 		flows:    newFlowRegistry(),
 	}
+	d.touchActivity()
 	d.queue = dsync.NewQueue(db, d.bus, d.currentPolicies)
 
 	var wg gosync.WaitGroup
@@ -130,7 +136,7 @@ func runDaemon(shellDir string, hidden bool) error {
 	// via DMAIL_API_ADDR.
 	if !d.cfg.DisableHTTP {
 		httpSrv, ln, err := server.New(cfg.APIAddr, server.Deps{
-			Repo: d.repo, Version: Version, DND: d.dnd.Load,
+			Repo: d.repo, Version: Version, DND: d.dnd.Load, APIUsage: gmail.UsageSnapshot,
 		})
 		if err != nil {
 			return err
@@ -210,6 +216,7 @@ func (d *daemon) engineLoop(ctx context.Context) {
 		scheduler := dsync.NewScheduler(d.db, d.bus, d.queue, true)
 		engine := dsync.NewEngine(d.db, d.bus, d.queue, d.registry, scheduler, d.settings)
 		engine.OnSynced = func(id uuid.UUID) { d.refreshLabelsIfStale(ctx, id) }
+		engine.IsIdle = d.isIdle
 		go d.refreshAllLabels(ctx)
 		d.mu.Lock()
 		d.engine = engine

@@ -22,6 +22,7 @@ import (
 
 	"github.com/arqueon/dux-mail/core/internal/ipc"
 	"github.com/arqueon/dux-mail/core/internal/paths"
+	"github.com/arqueon/dux-mail/core/models"
 )
 
 // Mode controls which tool categories are exposed and callable.
@@ -71,13 +72,15 @@ type IPCInvoker interface {
 	Call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error)
 }
 
-// DaemonDialer connects to the local dmail IPC socket per request and
-// auto-starts the daemon if it is not running.
+// DaemonDialer maintains a persistent IPC connection to the local dmail
+// daemon, auto-starting it and reconnecting on transport failure.
 type DaemonDialer struct {
 	SocketPath string
 	AutoStart  bool
 
 	startMu sync.Mutex
+	callMu  sync.Mutex
+	client  *ipc.Client
 }
 
 func (d *DaemonDialer) socket() string {
@@ -87,9 +90,22 @@ func (d *DaemonDialer) socket() string {
 	return paths.DialSocketPath()
 }
 
-// Call dials the daemon, auto-starting it once on failure when enabled, and
-// executes a single IPC request.
-func (d *DaemonDialer) Call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+// Close closes any cached IPC connection.
+func (d *DaemonDialer) Close() error {
+	d.callMu.Lock()
+	defer d.callMu.Unlock()
+	if d.client == nil {
+		return nil
+	}
+	err := d.client.Close()
+	d.client = nil
+	return err
+}
+
+func (d *DaemonDialer) dialLocked(ctx context.Context) (*ipc.Client, error) {
+	if d.client != nil {
+		return d.client, nil
+	}
 	cli, err := ipc.Dial(d.socket())
 	if err != nil && d.AutoStart {
 		if serr := d.ensureDaemonStarted(ctx); serr == nil {
@@ -99,8 +115,15 @@ func (d *DaemonDialer) Call(ctx context.Context, method string, params map[strin
 	if err != nil {
 		return nil, fmt.Errorf("dmail daemon unavailable: %w", err)
 	}
-	defer cli.Close()
+	d.client = cli
+	return cli, nil
+}
 
+func (d *DaemonDialer) callOnceLocked(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+	cli, err := d.dialLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
 	type res struct {
 		raw json.RawMessage
 		err error
@@ -113,10 +136,37 @@ func (d *DaemonDialer) Call(ctx context.Context, method string, params map[strin
 	select {
 	case <-ctx.Done():
 		_ = cli.Close()
+		d.client = nil
 		return nil, ctx.Err()
 	case r := <-ch:
 		return r.raw, r.err
 	}
+}
+
+// Call reuses the persistent IPC connection and reconnects once on transport
+// errors. Daemon-side application errors (*ipc.RemoteError) are returned as-is.
+func (d *DaemonDialer) Call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+	d.callMu.Lock()
+	defer d.callMu.Unlock()
+
+	raw, err := d.callOnceLocked(ctx, method, params)
+	if err == nil {
+		return raw, nil
+	}
+	var remoteErr *ipc.RemoteError
+	if errors.As(err, &remoteErr) || ctx.Err() != nil {
+		return nil, err
+	}
+	if d.client != nil {
+		_ = d.client.Close()
+		d.client = nil
+	}
+	raw, err = d.callOnceLocked(ctx, method, params)
+	if err != nil && !errors.As(err, &remoteErr) && d.client != nil {
+		_ = d.client.Close()
+		d.client = nil
+	}
+	return raw, err
 }
 
 func (d *DaemonDialer) ensureDaemonStarted(ctx context.Context) error {
@@ -241,13 +291,27 @@ type callToolResult struct {
 	IsError           bool           `json:"isError,omitempty"`
 }
 
+const defaultCacheTTL = 10 * time.Second
+
+type labelsCacheEntry struct {
+	labels   []models.LabelView
+	cachedAt time.Time
+}
+
 // Server serves the MCP protocol over stdio.
 type Server struct {
-	invoker IPCInvoker
-	mode    Mode
-	version string
-	tools   []toolSpec
-	byName  map[string]toolSpec
+	invoker  IPCInvoker
+	mode     Mode
+	version  string
+	tools    []toolSpec
+	byName   map[string]toolSpec
+	cacheTTL time.Duration
+	now      func() time.Time
+
+	cacheMu          sync.Mutex
+	accountsCache    []models.AccountView
+	accountsCachedAt time.Time
+	labelsCache      map[string]labelsCacheEntry
 }
 
 // Options configures a Server.
@@ -268,10 +332,13 @@ func NewServer(opts Options) *Server {
 		ver = "dev"
 	}
 	s := &Server{
-		invoker: opts.Invoker,
-		mode:    mode,
-		version: ver,
-		byName:  map[string]toolSpec{},
+		invoker:     opts.Invoker,
+		mode:        mode,
+		version:     ver,
+		byName:      map[string]toolSpec{},
+		cacheTTL:    defaultCacheTTL,
+		now:         time.Now,
+		labelsCache: map[string]labelsCacheEntry{},
 	}
 	for _, t := range s.allTools() {
 		if s.toolAllowed(t.minMode) {
@@ -524,7 +591,6 @@ func (s *Server) handleRequest(ctx context.Context, req rpcRequest) rpcResponse 
 		var textBuf bytes.Buffer
 		enc := json.NewEncoder(&textBuf)
 		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
 		_ = enc.Encode(res)
 		return rpcResponse{
 			ID: req.ID,

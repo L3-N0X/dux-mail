@@ -230,6 +230,40 @@ func (_u *ThreadUpdate) SetNillableHasAttachments(v *bool) *ThreadUpdate {
 	return _u
 }
 
+// SetLastSender sets the "last_sender" field.
+func (_u *ThreadUpdate) SetLastSender(v string) *ThreadUpdate {
+	_u.mutation.SetLastSender(v)
+	return _u
+}
+
+// SetNillableLastSender sets the "last_sender" field if the given value is not nil.
+func (_u *ThreadUpdate) SetNillableLastSender(v *string) *ThreadUpdate {
+	if v != nil {
+		_u.SetLastSender(*v)
+	}
+	return _u
+}
+
+// SetLastSentAt sets the "last_sent_at" field.
+func (_u *ThreadUpdate) SetLastSentAt(v time.Time) *ThreadUpdate {
+	_u.mutation.SetLastSentAt(v)
+	return _u
+}
+
+// SetNillableLastSentAt sets the "last_sent_at" field if the given value is not nil.
+func (_u *ThreadUpdate) SetNillableLastSentAt(v *time.Time) *ThreadUpdate {
+	if v != nil {
+		_u.SetLastSentAt(*v)
+	}
+	return _u
+}
+
+// ClearLastSentAt clears the value of the "last_sent_at" field.
+func (_u *ThreadUpdate) ClearLastSentAt() *ThreadUpdate {
+	_u.mutation.ClearLastSentAt()
+	return _u
+}
+
 // SetAccountID sets the "account" edge to the Account entity by ID.
 func (_u *ThreadUpdate) SetAccountID(id uuid.UUID) *ThreadUpdate {
 	_u.mutation.SetAccountID(id)
@@ -398,6 +432,15 @@ func (_u *ThreadUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.HasAttachments(); ok {
 		_spec.SetField(thread.FieldHasAttachments, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.LastSender(); ok {
+		_spec.SetField(thread.FieldLastSender, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.LastSentAt(); ok {
+		_spec.SetField(thread.FieldLastSentAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastSentAtCleared() {
+		_spec.ClearField(thread.FieldLastSentAt, field.TypeTime)
 	}
 	if _u.mutation.AccountCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -692,6 +735,40 @@ func (_u *ThreadUpdateOne) SetNillableHasAttachments(v *bool) *ThreadUpdateOne {
 	return _u
 }
 
+// SetLastSender sets the "last_sender" field.
+func (_u *ThreadUpdateOne) SetLastSender(v string) *ThreadUpdateOne {
+	_u.mutation.SetLastSender(v)
+	return _u
+}
+
+// SetNillableLastSender sets the "last_sender" field if the given value is not nil.
+func (_u *ThreadUpdateOne) SetNillableLastSender(v *string) *ThreadUpdateOne {
+	if v != nil {
+		_u.SetLastSender(*v)
+	}
+	return _u
+}
+
+// SetLastSentAt sets the "last_sent_at" field.
+func (_u *ThreadUpdateOne) SetLastSentAt(v time.Time) *ThreadUpdateOne {
+	_u.mutation.SetLastSentAt(v)
+	return _u
+}
+
+// SetNillableLastSentAt sets the "last_sent_at" field if the given value is not nil.
+func (_u *ThreadUpdateOne) SetNillableLastSentAt(v *time.Time) *ThreadUpdateOne {
+	if v != nil {
+		_u.SetLastSentAt(*v)
+	}
+	return _u
+}
+
+// ClearLastSentAt clears the value of the "last_sent_at" field.
+func (_u *ThreadUpdateOne) ClearLastSentAt() *ThreadUpdateOne {
+	_u.mutation.ClearLastSentAt()
+	return _u
+}
+
 // SetAccountID sets the "account" edge to the Account entity by ID.
 func (_u *ThreadUpdateOne) SetAccountID(id uuid.UUID) *ThreadUpdateOne {
 	_u.mutation.SetAccountID(id)
@@ -890,6 +967,15 @@ func (_u *ThreadUpdateOne) sqlSave(ctx context.Context) (_node *Thread, err erro
 	}
 	if value, ok := _u.mutation.HasAttachments(); ok {
 		_spec.SetField(thread.FieldHasAttachments, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.LastSender(); ok {
+		_spec.SetField(thread.FieldLastSender, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.LastSentAt(); ok {
+		_spec.SetField(thread.FieldLastSentAt, field.TypeTime, value)
+	}
+	if _u.mutation.LastSentAtCleared() {
+		_spec.ClearField(thread.FieldLastSentAt, field.TypeTime)
 	}
 	if _u.mutation.AccountCleared() {
 		edge := &sqlgraph.EdgeSpec{

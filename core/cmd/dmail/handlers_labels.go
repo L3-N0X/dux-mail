@@ -23,7 +23,7 @@ import (
 
 // labelsRefreshEvery is how stale the cached catalog may get before a
 // completed sync refreshes it.
-const labelsRefreshEvery = 10 * time.Minute
+const labelsRefreshEvery = 60 * time.Minute
 
 // capabilityNames maps the provider capabilities exposed to the UI to the
 // strings accounts.list reports in AccountView.Capabilities.
@@ -442,6 +442,7 @@ func stringList(raw any) []string {
 // rejected, and so is any account whose provider cannot do labels. Everything
 // is validated before the first op is queued.
 func (d *daemon) opsLabel(ctx context.Context, p map[string]any) (any, error) {
+	d.touchActivity()
 	add, remove := stringList(p["add"]), stringList(p["remove"])
 	if len(add) == 0 && len(remove) == 0 {
 		return nil, fmt.Errorf("nothing to add or remove")
@@ -539,8 +540,11 @@ func (d *daemon) fetchLabel(ctx context.Context, p map[string]any) (any, error) 
 		if !ok || !prov.Capabilities().Has(provider.CapLabels) {
 			return nil
 		}
+		wrap := knownThreadsCtx(func(ctx context.Context, ids []string) (map[string]bool, error) {
+			return d.repo.ExistingLabelThreadIDs(ctx, acct, id, ids)
+		}, d.repo, acct)
 		return func(ctx context.Context, token string) (provider.Changes, string, error) {
-			return pager.LabelPage(ctx, id, token)
+			return pager.LabelPage(wrap(ctx), id, token)
 		}
 	})
 }

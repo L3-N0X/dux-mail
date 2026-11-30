@@ -46,6 +46,10 @@ type Thread struct {
 	MessageCount int `json:"message_count,omitempty"`
 	// HasAttachments holds the value of the "has_attachments" field.
 	HasAttachments bool `json:"has_attachments,omitempty"`
+	// LastSender holds the value of the "last_sender" field.
+	LastSender string `json:"last_sender,omitempty"`
+	// LastSentAt holds the value of the "last_sent_at" field.
+	LastSentAt *time.Time `json:"last_sent_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the ThreadQuery when eager-loading is set.
 	Edges           ThreadEdges `json:"edges"`
@@ -95,9 +99,9 @@ func (*Thread) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case thread.FieldID, thread.FieldMessageCount:
 			values[i] = new(sql.NullInt64)
-		case thread.FieldProviderThreadID, thread.FieldSubject, thread.FieldSnippet:
+		case thread.FieldProviderThreadID, thread.FieldSubject, thread.FieldSnippet, thread.FieldLastSender:
 			values[i] = new(sql.NullString)
-		case thread.FieldLastMessageAt, thread.FieldHistoryLoadedAt, thread.FieldSnoozedUntil:
+		case thread.FieldLastMessageAt, thread.FieldHistoryLoadedAt, thread.FieldSnoozedUntil, thread.FieldLastSentAt:
 			values[i] = new(sql.NullTime)
 		case thread.ForeignKeys[0]: // account_threads
 			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
@@ -206,6 +210,19 @@ func (_m *Thread) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.HasAttachments = value.Bool
 			}
+		case thread.FieldLastSender:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field last_sender", values[i])
+			} else if value.Valid {
+				_m.LastSender = value.String
+			}
+		case thread.FieldLastSentAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field last_sent_at", values[i])
+			} else if value.Valid {
+				_m.LastSentAt = new(time.Time)
+				*_m.LastSentAt = value.Time
+			}
 		case thread.ForeignKeys[0]:
 			if value, ok := values[i].(*sql.NullScanner); !ok {
 				return fmt.Errorf("unexpected type %T for field account_threads", values[i])
@@ -301,6 +318,14 @@ func (_m *Thread) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("has_attachments=")
 	builder.WriteString(fmt.Sprintf("%v", _m.HasAttachments))
+	builder.WriteString(", ")
+	builder.WriteString("last_sender=")
+	builder.WriteString(_m.LastSender)
+	builder.WriteString(", ")
+	if v := _m.LastSentAt; v != nil {
+		builder.WriteString("last_sent_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteByte(')')
 	return builder.String()
 }

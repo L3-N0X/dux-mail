@@ -37,3 +37,40 @@ test('unsupported providers stop remote pagination and identify cached-only view
  const r=rig();r.c.reset('one',true);r.calls[0].cb({result:{supported:0,next:{}}});
  assert.deepEqual(r.states.at(-1),[false,false,'',true]);r.c.load();assert.equal(r.calls.length,1);
 });
+
+test('TTL cache skips reloads per viewKey+account, expires cleanly, and ignores warnings',()=>{
+ let clock = 1000;
+ const calls = [], states = [];
+ let refreshes = 0;
+ const c = api.create((p,cb)=>calls.push({p:clone(p),cb}),(...s)=>states.push(s),()=>refreshes++,{ttlMs:5*60*1000, now:()=>clock});
+
+ c.reset('a1', true, 'sent', false);
+ assert.equal(calls.length, 1);
+ calls[0].cb({result:{supported:1, next:{a1:'p2'}}});
+
+ // Different viewKey loads separately.
+ c.reset('a1', true, 'archived', false);
+ assert.equal(calls.length, 2);
+ calls[1].cb({result:{supported:1, next:{}, warning:'quota'}}); // warnings must not cache
+
+ // Returning to 'sent' within 5 min skips remote call and preserves pagination cursor.
+ clock += 60 * 1000;
+ c.reset('a1', true, 'sent', false);
+ assert.equal(calls.length, 2);
+ assert.deepEqual(states.at(-1), [false, true, '', false]);
+
+ // Returning to 'archived' re-fetches because warning responses are not cached.
+ c.reset('a1', true, 'archived', false);
+ assert.equal(calls.length, 3);
+ calls[2].cb({result:{supported:1, next:{}}});
+
+ // After 5 minutes TTL expires and re-fetches 'sent'.
+ clock += 5 * 60 * 1000;
+ c.reset('a1', true, 'sent', false);
+ assert.equal(calls.length, 4);
+ calls[3].cb({result:{supported:1, next:{}}});
+
+ // force=true bypasses valid cache.
+ c.reset('a1', true, 'sent', true);
+ assert.equal(calls.length, 5);
+});

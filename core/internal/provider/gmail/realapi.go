@@ -22,8 +22,9 @@ var metadataHeaders = []string{
 // realAPI implements gmailAPI over google.golang.org/api/gmail/v1.
 // It returns raw errors; classification happens in the Provider.
 type realAPI struct {
-	svc   *gmailv1.Service
-	quota *quotaGate
+	accountID string
+	svc       *gmailv1.Service
+	quota     *quotaGate
 }
 
 // newRealAPI builds the seam over an OAuth-authenticated *http.Client
@@ -43,6 +44,7 @@ func NewWithClient(accountID, email string, hc *http.Client, opts Options) (*Pro
 	if err != nil {
 		return nil, errdefs.Wrap(errdefs.KindPermanent, err)
 	}
+	api.accountID = accountID
 	api.quota = accountQuota(accountID)
 	return New(accountID, email, api, opts), nil
 }
@@ -55,7 +57,7 @@ func (r *realAPI) ListThreads(ctx context.Context, labelIDs []string, pageToken 
 	if pageToken != "" {
 		call = call.PageToken(pageToken)
 	}
-	resp, err := readCall(ctx, r, 10, func() (*gmailv1.ListThreadsResponse, error) { return call.Do() })
+	resp, err := readCall(ctx, r, 10, usageBucketLight, func() (*gmailv1.ListThreadsResponse, error) { return call.Do() })
 	if err != nil {
 		return nil, "", err
 	}
@@ -67,13 +69,13 @@ func (r *realAPI) ListThreads(ctx context.Context, labelIDs []string, pageToken 
 }
 
 func (r *realAPI) GetThread(ctx context.Context, id string) (*gmailv1.Thread, error) {
-	return readCall(ctx, r, 40, func() (*gmailv1.Thread, error) {
+	return readCall(ctx, r, 120, usageBucketPremium, func() (*gmailv1.Thread, error) {
 		return r.svc.Users.Threads.Get(userID, id).Format("full").Context(ctx).Do()
 	})
 }
 
 func (r *realAPI) GetMessageMetadata(ctx context.Context, id string) (*gmailv1.Message, error) {
-	return readCall(ctx, r, 20, func() (*gmailv1.Message, error) {
+	return readCall(ctx, r, 20, usageBucketMedium, func() (*gmailv1.Message, error) {
 		return r.svc.Users.Messages.Get(userID, id).
 			Format("metadata").
 			MetadataHeaders(metadataHeaders...).
@@ -86,11 +88,11 @@ func (r *realAPI) ListHistory(ctx context.Context, startHistoryID uint64, pageTo
 	if pageToken != "" {
 		call = call.PageToken(pageToken)
 	}
-	return readCall(ctx, r, 2, func() (*gmailv1.ListHistoryResponse, error) { return call.Do() })
+	return readCall(ctx, r, 2, usageBucketLight, func() (*gmailv1.ListHistoryResponse, error) { return call.Do() })
 }
 
 func (r *realAPI) ModifyThread(ctx context.Context, threadID string, addLabelIDs, removeLabelIDs []string) error {
-	if err := r.waitQuota(ctx, 10); err != nil {
+	if err := r.prepareCall(ctx, 10, usageBucketPremium); err != nil {
 		return err
 	}
 	_, err := r.svc.Users.Threads.Modify(userID, threadID, &gmailv1.ModifyThreadRequest{
@@ -103,8 +105,30 @@ func (r *realAPI) ModifyThread(ctx context.Context, threadID string, addLabelIDs
 	return err
 }
 
+func (r *realAPI) BatchModifyMessages(ctx context.Context, messageIDs, addLabels, removeLabels []string) error {
+	const maxBatchMessages = 1000
+	for start := 0; start < len(messageIDs); start += maxBatchMessages {
+		end := min(start+maxBatchMessages, len(messageIDs))
+		if err := r.prepareCall(ctx, 50, usageBucketPremium); err != nil {
+			return err
+		}
+		err := r.svc.Users.Messages.BatchModify(userID, &gmailv1.BatchModifyMessagesRequest{
+			Ids:            messageIDs[start:end],
+			AddLabelIds:    addLabels,
+			RemoveLabelIds: removeLabels,
+		}).Context(ctx).Do()
+		if deferred := r.deferFailure(err, 0); deferred != nil {
+			return deferred
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (r *realAPI) SendMessage(ctx context.Context, threadID string, raw []byte) error {
-	if err := r.waitQuota(ctx, 100); err != nil {
+	if err := r.prepareCall(ctx, 100, usageBucketMedium); err != nil {
 		return err
 	}
 	msg := &gmailv1.Message{Raw: base64.RawURLEncoding.EncodeToString(raw)}
@@ -123,7 +147,7 @@ func (r *realAPI) SearchThreads(ctx context.Context, query string, pageToken str
 	if pageToken != "" {
 		call = call.PageToken(pageToken)
 	}
-	resp, err := readCall(ctx, r, 10, func() (*gmailv1.ListThreadsResponse, error) { return call.Do() })
+	resp, err := readCall(ctx, r, 10, usageBucketLight, func() (*gmailv1.ListThreadsResponse, error) { return call.Do() })
 	if err != nil {
 		return nil, "", err
 	}
@@ -135,7 +159,7 @@ func (r *realAPI) SearchThreads(ctx context.Context, query string, pageToken str
 }
 
 func (r *realAPI) GetProfile(ctx context.Context) (string, uint64, error) {
-	p, err := readCall(ctx, r, 1, func() (*gmailv1.Profile, error) { return r.svc.Users.GetProfile(userID).Context(ctx).Do() })
+	p, err := readCall(ctx, r, 1, usageBucketLight, func() (*gmailv1.Profile, error) { return r.svc.Users.GetProfile(userID).Context(ctx).Do() })
 	if err != nil {
 		return "", 0, err
 	}
@@ -143,7 +167,7 @@ func (r *realAPI) GetProfile(ctx context.Context) (string, uint64, error) {
 }
 
 func (r *realAPI) ListDrafts(ctx context.Context) ([]*gmailv1.Draft, error) {
-	resp, err := readCall(ctx, r, 5, func() (*gmailv1.ListDraftsResponse, error) {
+	resp, err := readCall(ctx, r, 5, usageBucketLight, func() (*gmailv1.ListDraftsResponse, error) {
 		return r.svc.Users.Drafts.List(userID).IncludeSpamTrash(false).MaxResults(40).Context(ctx).Do()
 	})
 	if err != nil {
@@ -153,13 +177,13 @@ func (r *realAPI) ListDrafts(ctx context.Context) ([]*gmailv1.Draft, error) {
 }
 
 func (r *realAPI) GetDraft(ctx context.Context, draftID string) (*gmailv1.Draft, error) {
-	return readCall(ctx, r, 5, func() (*gmailv1.Draft, error) {
+	return readCall(ctx, r, 60, usageBucketLight, func() (*gmailv1.Draft, error) {
 		return r.svc.Users.Drafts.Get(userID, draftID).Format("full").Context(ctx).Do()
 	})
 }
 
 func (r *realAPI) CreateDraft(ctx context.Context, threadID string, raw []byte) (*gmailv1.Draft, error) {
-	if err := r.waitQuota(ctx, 10); err != nil {
+	if err := r.prepareCall(ctx, 10, usageBucketMedium); err != nil {
 		return nil, err
 	}
 	msg := &gmailv1.Message{Raw: base64.RawURLEncoding.EncodeToString(raw)}
@@ -174,7 +198,7 @@ func (r *realAPI) CreateDraft(ctx context.Context, threadID string, raw []byte) 
 }
 
 func (r *realAPI) UpdateDraft(ctx context.Context, draftID, threadID string, raw []byte) (*gmailv1.Draft, error) {
-	if err := r.waitQuota(ctx, 10); err != nil {
+	if err := r.prepareCall(ctx, 15, usageBucketMedium); err != nil {
 		return nil, err
 	}
 	msg := &gmailv1.Message{Raw: base64.RawURLEncoding.EncodeToString(raw)}
@@ -189,7 +213,7 @@ func (r *realAPI) UpdateDraft(ctx context.Context, draftID, threadID string, raw
 }
 
 func (r *realAPI) DeleteDraft(ctx context.Context, draftID string) error {
-	if err := r.waitQuota(ctx, 10); err != nil {
+	if err := r.prepareCall(ctx, 10, usageBucketMedium); err != nil {
 		return err
 	}
 	err := r.svc.Users.Drafts.Delete(userID, draftID).Context(ctx).Do()
@@ -200,13 +224,13 @@ func (r *realAPI) DeleteDraft(ctx context.Context, draftID string) error {
 }
 
 func (r *realAPI) GetMessageFull(ctx context.Context, id string) (*gmailv1.Message, error) {
-	return readCall(ctx, r, 5, func() (*gmailv1.Message, error) {
+	return readCall(ctx, r, 60, usageBucketMedium, func() (*gmailv1.Message, error) {
 		return r.svc.Users.Messages.Get(userID, id).Format("full").Context(ctx).Do()
 	})
 }
 
 func (r *realAPI) GetAttachment(ctx context.Context, messageID, attachmentID string) ([]byte, error) {
-	part, err := readCall(ctx, r, 5, func() (*gmailv1.MessagePartBody, error) {
+	part, err := readCall(ctx, r, 20, usageBucketMedium, func() (*gmailv1.MessagePartBody, error) {
 		return r.svc.Users.Messages.Attachments.Get(userID, messageID, attachmentID).Context(ctx).Do()
 	})
 	if err != nil {
@@ -223,7 +247,7 @@ func decodeBase64URLBytes(data string) ([]byte, error) {
 }
 
 func (r *realAPI) ListLabels(ctx context.Context) ([]*gmailv1.Label, error) {
-	resp, err := readCall(ctx, r, 1, func() (*gmailv1.ListLabelsResponse, error) {
+	resp, err := readCall(ctx, r, 1, usageBucketLight, func() (*gmailv1.ListLabelsResponse, error) {
 		return r.svc.Users.Labels.List(userID).Context(ctx).Do()
 	})
 	if err != nil {
@@ -233,7 +257,7 @@ func (r *realAPI) ListLabels(ctx context.Context) ([]*gmailv1.Label, error) {
 }
 
 func (r *realAPI) CreateLabel(ctx context.Context, l *gmailv1.Label) (*gmailv1.Label, error) {
-	if err := r.waitQuota(ctx, 5); err != nil {
+	if err := r.prepareCall(ctx, 5, usageBucketMedium); err != nil {
 		return nil, err
 	}
 	out, err := r.svc.Users.Labels.Create(userID, l).Context(ctx).Do()
@@ -244,7 +268,7 @@ func (r *realAPI) CreateLabel(ctx context.Context, l *gmailv1.Label) (*gmailv1.L
 }
 
 func (r *realAPI) PatchLabel(ctx context.Context, id string, l *gmailv1.Label) (*gmailv1.Label, error) {
-	if err := r.waitQuota(ctx, 5); err != nil {
+	if err := r.prepareCall(ctx, 5, usageBucketMedium); err != nil {
 		return nil, err
 	}
 	out, err := r.svc.Users.Labels.Patch(userID, id, l).Context(ctx).Do()
@@ -255,7 +279,7 @@ func (r *realAPI) PatchLabel(ctx context.Context, id string, l *gmailv1.Label) (
 }
 
 func (r *realAPI) DeleteLabel(ctx context.Context, id string) error {
-	if err := r.waitQuota(ctx, 5); err != nil {
+	if err := r.prepareCall(ctx, 5, usageBucketMedium); err != nil {
 		return err
 	}
 	err := r.svc.Users.Labels.Delete(userID, id).Context(ctx).Do()
@@ -270,7 +294,7 @@ func (r *realAPI) ListLabelThreads(ctx context.Context, labelID, pageToken strin
 	if pageToken != "" {
 		call = call.PageToken(pageToken)
 	}
-	resp, err := readCall(ctx, r, 10, func() (*gmailv1.ListThreadsResponse, error) { return call.Do() })
+	resp, err := readCall(ctx, r, 10, usageBucketLight, func() (*gmailv1.ListThreadsResponse, error) { return call.Do() })
 	if err != nil {
 		return nil, "", err
 	}

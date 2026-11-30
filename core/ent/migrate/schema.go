@@ -254,6 +254,8 @@ var (
 		{Name: "snoozed_until", Type: field.TypeTime, Nullable: true},
 		{Name: "message_count", Type: field.TypeInt, Default: 0},
 		{Name: "has_attachments", Type: field.TypeBool, Default: false},
+		{Name: "last_sender", Type: field.TypeString, Default: ""},
+		{Name: "last_sent_at", Type: field.TypeTime, Nullable: true},
 		{Name: "account_threads", Type: field.TypeUUID},
 	}
 	// ThreadsTable holds the schema information for the "threads" table.
@@ -264,7 +266,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "threads_accounts_threads",
-				Columns:    []*schema.Column{ThreadsColumns[14]},
+				Columns:    []*schema.Column{ThreadsColumns[16]},
 				RefColumns: []*schema.Column{AccountsColumns[0]},
 				OnDelete:   schema.Cascade,
 			},
@@ -273,7 +275,7 @@ var (
 			{
 				Name:    "thread_provider_thread_id_account_threads",
 				Unique:  true,
-				Columns: []*schema.Column{ThreadsColumns[1], ThreadsColumns[14]},
+				Columns: []*schema.Column{ThreadsColumns[1], ThreadsColumns[16]},
 			},
 			{
 				Name:    "thread_last_message_at",
@@ -284,6 +286,16 @@ var (
 				Name:    "thread_snoozed_until",
 				Unique:  false,
 				Columns: []*schema.Column{ThreadsColumns[11]},
+			},
+			{
+				Name:    "thread_in_inbox_snoozed_until_last_message_at",
+				Unique:  false,
+				Columns: []*schema.Column{ThreadsColumns[9], ThreadsColumns[11], ThreadsColumns[4]},
+			},
+			{
+				Name:    "thread_last_sent_at",
+				Unique:  false,
+				Columns: []*schema.Column{ThreadsColumns[15]},
 			},
 		},
 	}

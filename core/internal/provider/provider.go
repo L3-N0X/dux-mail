@@ -354,3 +354,66 @@ type SentPager interface {
 type AttachmentFetcher interface {
 	FetchAttachment(ctx context.Context, messageID, attachmentID, filename string) ([]byte, error)
 }
+
+// KnownThreadsFunc reports which of the given provider thread IDs are already
+// present in the local cache for the target mailbox/query.
+type KnownThreadsFunc func(ctx context.Context, ids []string) (map[string]bool, error)
+
+type ctxKey int
+
+const (
+	ctxKeyKnownThreads ctxKey = iota + 1
+	ctxKeyThreadMessageIDs
+)
+
+// WithKnownThreads attaches a cache-membership predicate so remote paging and
+// search can skip re-downloading threads already present locally.
+func WithKnownThreads(ctx context.Context, fn KnownThreadsFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxKeyKnownThreads, fn)
+}
+
+// FilterUnknownThreads returns the subset of ids not yet present locally,
+// preserving order. If no predicate is attached or lookup fails, it returns
+// ids unchanged so sync never skips threads silently.
+func FilterUnknownThreads(ctx context.Context, ids []string) []string {
+	if len(ids) == 0 {
+		return ids
+	}
+	fn, ok := ctx.Value(ctxKeyKnownThreads).(KnownThreadsFunc)
+	if !ok || fn == nil {
+		return ids
+	}
+	known, err := fn(ctx, ids)
+	if err != nil || len(known) == 0 {
+		return ids
+	}
+	unknown := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !known[id] {
+			unknown = append(unknown, id)
+		}
+	}
+	return unknown
+}
+
+// WithThreadMessageIDs attaches the cached provider message IDs belonging to
+// the target threads so providers with message-level batch APIs can act without
+// resolving each thread remotely.
+func WithThreadMessageIDs(ctx context.Context, messageIDs []string) context.Context {
+	if len(messageIDs) == 0 {
+		return ctx
+	}
+	cp := make([]string, len(messageIDs))
+	copy(cp, messageIDs)
+	return context.WithValue(ctx, ctxKeyThreadMessageIDs, cp)
+}
+
+// ThreadMessageIDsFromContext returns cached provider message IDs attached by
+// the executor, if any.
+func ThreadMessageIDsFromContext(ctx context.Context) []string {
+	ids, _ := ctx.Value(ctxKeyThreadMessageIDs).([]string)
+	return ids
+}

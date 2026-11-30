@@ -4,17 +4,26 @@
 // immediately, including the interval before the search debounce fires.
 function create(request, publish, state, failed, pageSize) {
     pageSize = pageSize || 200;
-    var filters = {}, key = "", generation = 0, serial = 0;
+    var filters = {}, key = "", viewKey = "", generation = 0, serial = 0;
     var inFlight = false, pendingRefresh = false, loading = false;
     var rows = [], nextOffset = 0, hasMore = false;
 
     function notify() { state(loading, hasMore); }
 
+    function viewSignature(value) {
+        var copy = Object.assign({}, value || {});
+        delete copy.query;
+        return JSON.stringify(copy);
+    }
+
     function setFilters(value) {
         var nextKey = JSON.stringify(value);
         if (nextKey === key)
-            return;
+            return false;
+        var nextViewKey = viewSignature(value);
+        var viewChanged = nextViewKey !== viewKey;
         key = nextKey;
+        viewKey = nextViewKey;
         filters = value;
         generation++;
         // A queued event refresh must not bypass a new query's debounce.
@@ -25,6 +34,7 @@ function create(request, publish, state, failed, pageSize) {
         loading = true;
         publish(rows);
         notify();
+        return viewChanged;
     }
 
     function fetchPage(offset) {
@@ -69,9 +79,9 @@ function create(request, publish, state, failed, pageSize) {
     return {
         setFilters: setFilters,
         refresh: function(value) {
-            setFilters(value);
+            var viewChanged = setFilters(value);
             loading = true;
-            if (inFlight) {
+            if (inFlight && !viewChanged) {
                 pendingRefresh = true;
                 notify();
             } else {
@@ -85,6 +95,8 @@ function create(request, publish, state, failed, pageSize) {
         reset: function() {
             serial++;
             generation++;
+            key = "";
+            viewKey = "";
             inFlight = pendingRefresh = loading = hasMore = false;
             rows = [];
             nextOffset = 0;

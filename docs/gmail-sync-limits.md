@@ -1,10 +1,21 @@
 # Gmail synchronization and quota limits
 
-Dux Mail paces Gmail requests by their documented quota cost. Each account's
-provider uses a shared budget of 2,400 units per minute (40 units/second), below
-Google's 6,000-unit per-user/per-project limit. A full thread costs 40 units.
-The headroom accommodates another desktop using the same OAuth project;
-additional clients can still exhaust Google's shared quota.
+Dux Mail paces Gmail requests with a per-account token bucket: a 600-unit burst capacity and 4,800 units/minute sustained rate (80 units/second), leaving headroom inside Google's 6,000-unit per-user/per-project minute limit for interactive actions and another client.
+
+Quota costs reflect documented Gmail API weights:
+
+- `users.threads.get` (`format=full`): 120 units (premium)
+- `users.messages.send`: 100 units (medium)
+- `users.messages.get` (`format=full`): 60 units (medium)
+- `users.drafts.get` (`format=full`): 60 units (light)
+- `users.messages.batchModify`: 50 units per <=1,000 message batch (premium)
+- `users.messages.get` (`format=metadata`) / `attachments.get`: 20 units (medium)
+- `users.drafts.update`: 15 units; `create` / `delete`: 10 units (medium)
+- `users.threads.list` / `modify`: 10 units (list: light; modify: premium)
+- `users.drafts.list` / `users.labels.create|patch|delete`: 5 units
+- `users.history.list`: 2 units; `users.getProfile` / `users.labels.list`: 1 unit (light)
+
+On-demand paging (Archived, Sent, Label) and remote search skip threads already cached locally via `WithKnownThreads`, fetch remaining threads in bounded 3-worker waves per account while keeping accounts parallel, and batch label/flag edits above 5 threads into `messages.batchModify` when local message IDs are cached. During inactivity (>15 minutes), background sync intervals adapt up to 3-5 minutes, label metadata refreshes every 60 minutes, and daily light/medium/premium request counters are exposed via `system.status` (`apiUsage`).
 
 The budget and server cooldowns are kept per account for the lifetime of the
 process, including provider rebuilds on `system.reload`. A daemon restart
@@ -16,7 +27,7 @@ starts at one second and adds jitter. `Retry-After`, including HTTP dates, is a
 minimum delay. No individual admission waits more than three seconds inline;
 retry cooldowns have a cumulative five-second budget per synchronization or
 user action, shared across all its pages and threads. Normal quota pacing is
-separate from that retry budget (a send costs 2.5 seconds of pacing).
+separate from that retry budget.
 
 Long waits return a retry hint immediately. The account's poll loop and
 pending-operation queue schedule the next attempt no earlier than that hint.

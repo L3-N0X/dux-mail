@@ -137,3 +137,24 @@ test('Sent keeps its outgoing filter, pagination and account scope during search
  const params=clone(vm.runInNewContext(fn+'\nthreadFilterParams()', {searchQuery:'receipt',filterLabel:'SENT',filterUnread:false,filterStarred:false,filterSnoozed:false,filterArchived:false,filterAccount:'hotmail'}));
  assert.deepEqual(params,{inbox:false,query:'receipt',sent:true,account:'hotmail'});
 });
+
+test('filter change dispatches immediately while identical in-flight refresh coalesces', () => {
+ const r = rig();
+ r.controller.refresh({label:'SENT'});
+ assert.equal(r.calls.length, 1);
+ // Switching away while Sent is still in flight dispatches Inbox immediately.
+ r.controller.refresh({inbox:true});
+ assert.equal(r.calls.length, 2);
+ assert.deepEqual(r.calls[1].params, {inbox:true, limit:3, offset:0});
+ // Late slow Sent response is dropped; Inbox wins.
+ r.calls[0].callback({result: [row(99)]});
+ assert.deepEqual(r.changes.at(-1), []);
+ // Coalescing still applies when refreshing the exact same active filter.
+ r.controller.refresh({inbox:true});
+ assert.equal(r.calls.length, 2);
+ r.calls[1].callback({result: [row(1)]});
+ assert.deepEqual(r.changes.at(-1), [row(1)]);
+ assert.equal(r.calls.length, 3);
+ r.calls[2].callback({result: [row(2)]});
+ assert.deepEqual(r.changes.at(-1), [row(2)]);
+});

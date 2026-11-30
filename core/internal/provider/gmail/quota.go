@@ -13,11 +13,16 @@ import (
 	"google.golang.org/api/googleapi"
 )
 
-// Gmail uses weighted quota units. Keep 2,400 units/minute per account,
-// leaving headroom for another desktop and interactive actions.
+// Gmail uses weighted quota units. Allow a 600-unit burst and 4,800
+// units/minute sustained (80 units/second) per account, leaving headroom inside
+// Google's 6,000-unit per-user limit for interactive actions and another client.
 // https://developers.google.com/workspace/gmail/api/reference/quota
-const quotaUnitsPerSecond = 40
-const maxReadRetries = 5
+const (
+	quotaUnitsPerSecond = 80
+	quotaBurstUnits     = 600
+	quotaMaxElapsed     = (quotaBurstUnits/quotaUnitsPerSecond + 2) * time.Second
+	maxReadRetries      = 5
+)
 
 // A send costs 100 units (2.5 seconds of pacing). Allow that normal gap,
 // but defer longer waits rather than holding a sync or user action open.
@@ -50,7 +55,9 @@ func (e *deferredRetry) RetryAfter() time.Duration { return max(0, e.until.Sub(e
 
 type quotaGate struct {
 	mu           sync.Mutex
-	next         time.Time
+	tokensNano   int64
+	lastRefill   time.Time
+	initialized  bool
 	blockedUntil time.Time
 	cause        error
 	now          func() time.Time
@@ -76,18 +83,38 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // so one rate-limit response also slows concurrent search and user actions.
 func (q *quotaGate) wait(ctx context.Context, cost int, spend func(time.Duration) bool) error {
 	started := q.now()
+	costNano := int64(cost) * int64(time.Second)
+	maxNano := int64(quotaBurstUnits) * int64(time.Second)
+	if costNano > maxNano {
+		costNano = maxNano
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		q.mu.Lock()
 		now := q.now()
-		ready := q.next
-		if q.blockedUntil.After(ready) {
-			ready = q.blockedUntil
+		if !q.initialized {
+			q.tokensNano = maxNano
+			q.lastRefill = now
+			q.initialized = true
+		} else if elapsed := now.Sub(q.lastRefill); elapsed > 0 {
+			if elapsed > quotaMaxElapsed {
+				q.tokensNano = maxNano
+			} else {
+				q.tokensNano = min(maxNano, q.tokensNano+elapsed.Nanoseconds()*quotaUnitsPerSecond)
+			}
+			q.lastRefill = now
 		}
-		delay := ready.Sub(now)
+
 		cooldown := max(0, q.blockedUntil.Sub(now))
+		var tokenDelay time.Duration
+		if costNano > q.tokensNano {
+			deficit := costNano - q.tokensNano
+			tokenDelay = time.Duration((deficit + quotaUnitsPerSecond - 1) / quotaUnitsPerSecond)
+		}
+		delay := max(cooldown, tokenDelay)
+		ready := now.Add(delay)
 		if delay > 0 && (delay > maxInlineDelay || now.Sub(started)+delay > maxInlineDelay ||
 			(cooldown > 0 && spend != nil && !spend(cooldown))) {
 			err := &deferredRetry{until: ready, now: q.now, cause: q.cause}
@@ -95,7 +122,7 @@ func (q *quotaGate) wait(ctx context.Context, cost int, spend func(time.Duration
 			return err
 		}
 		if delay <= 0 {
-			q.next = now.Add(time.Duration(cost) * time.Second / quotaUnitsPerSecond)
+			q.tokensNano -= costNano
 			q.mu.Unlock()
 			return nil
 		}
@@ -187,12 +214,20 @@ func (r *realAPI) waitQuota(ctx context.Context, cost int) error {
 	})
 }
 
+func (r *realAPI) prepareCall(ctx context.Context, cost int, bucket string) error {
+	if err := r.waitQuota(ctx, cost); err != nil {
+		return err
+	}
+	RecordUsage(r.accountID, bucket)
+	return nil
+}
+
 // Read retries preserve pages already fetched in this operation. A long
 // cooldown returns a scheduling hint instead of sleeping inside the call.
-func readCall[T any](ctx context.Context, r *realAPI, cost int, call func() (*T, error)) (*T, error) {
+func readCall[T any](ctx context.Context, r *realAPI, cost int, bucket string, call func() (*T, error)) (*T, error) {
 	ctx = withRetryBudget(ctx)
 	for attempt := 0; ; attempt++ {
-		if err := r.waitQuota(ctx, cost); err != nil {
+		if err := r.prepareCall(ctx, cost, bucket); err != nil {
 			return nil, err
 		}
 		result, err := call()
