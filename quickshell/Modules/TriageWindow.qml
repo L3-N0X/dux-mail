@@ -748,6 +748,14 @@ FloatingWindow {
                 }
 
                 DankActionButton {
+                    id: aboutHeaderBtn
+                    iconName: "info"
+                    onEntered: windowTooltip.show(aboutHeaderBtn, I18n.tr("About Dux Mail", "about"), "bottom")
+                    onExited: windowTooltip.hide(aboutHeaderBtn)
+                    onClicked: settingsModal.showAbout()
+                }
+
+                DankActionButton {
                     iconName: DankMailService.dndEnabled ? "notifications_off" : "notifications"
                     iconColor: DankMailService.dndEnabled ? Theme.warning : Theme.surfaceText
                     onClicked: DankMailService.setDnd(!DankMailService.dndEnabled)

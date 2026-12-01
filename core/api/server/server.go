@@ -21,8 +21,10 @@ import (
 
 // Deps are the read-side dependencies the routes need.
 type Deps struct {
-	Repo    *repo.Repo
-	Version string
+	Repo      *repo.Repo
+	Version   string
+	Commit    string
+	BuildTime string
 	// DND reports the current do-not-disturb state for /status.
 	DND func() bool
 	// APIUsage returns daily provider API counters for /status when wired.
@@ -145,8 +147,10 @@ func BuildStatus(ctx context.Context, deps Deps) (*models.DaemonStatus, error) {
 		usage = deps.APIUsage()
 	}
 	return &models.DaemonStatus{
-		Version:  deps.Version,
-		Accounts: accounts,
+		Version:   deps.Version,
+		Commit:    deps.Commit,
+		BuildTime: deps.BuildTime,
+		Accounts:  accounts,
 		Unread:   unread,
 		Queue:    queue,
 		DND:      dnd,

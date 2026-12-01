@@ -39,7 +39,7 @@ func parseUUID(s string) (uuid.UUID, error) { return uuid.Parse(s) }
 // registerIPC wires every daemon-side method. Mutations flow through the
 // queue; reads go through repo.
 func (d *daemon) registerIPC(srv *ipc.Server) {
-	deps := server.Deps{Repo: d.repo, Version: Version, DND: d.dnd.Load, APIUsage: gmail.UsageSnapshot}
+	deps := server.Deps{Repo: d.repo, Version: Version, Commit: Commit, BuildTime: BuildTime, DND: d.dnd.Load, APIUsage: gmail.UsageSnapshot}
 
 	srv.Register("accounts.list", func(ctx context.Context, _ map[string]any) (any, error) {
 		return d.accountViews(ctx)

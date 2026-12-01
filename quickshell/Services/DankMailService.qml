@@ -37,6 +37,9 @@ Singleton {
     property bool subscribed: false
     property int apiVersion: 0
     property var capabilities: []
+    property string daemonVersion: ""
+    property string daemonCommit: ""
+    property string daemonBuildTime: ""
 
     property var accounts: []
     property var threads: []
@@ -293,6 +296,9 @@ Singleton {
             } else {
                 root.connected = false;
                 root.connecting = false;
+                root.daemonVersion = "";
+                root.daemonCommit = "";
+                root.daemonBuildTime = "";
                 root.pendingRequests = {};
                 if (root._archiveHistory) root._archiveHistory.reset("", false);
                 if (root._threadSearch)
@@ -467,6 +473,7 @@ Singleton {
         refreshGmailSetupSteps();
         refreshMicrosoftSetupSteps();
         refreshSettings();
+        refreshStatus();
     }
 
     function refreshDrafts(remote) {
@@ -532,6 +539,18 @@ Singleton {
         sendRequest("settings.get", null, resp => {
             if (!resp.error && resp.result)
                 settingsData = resp.result;
+        });
+    }
+
+    function refreshStatus() {
+        sendRequest("system.status", null, resp => {
+            if (resp.error || !resp.result)
+                return;
+            daemonVersion = resp.result.version || "";
+            daemonCommit = resp.result.commit || "";
+            daemonBuildTime = resp.result.buildTime || "";
+            if (resp.result.dnd !== undefined)
+                dndEnabled = !!resp.result.dnd;
         });
     }
 

@@ -136,7 +136,7 @@ func runDaemon(shellDir string, hidden bool) error {
 	// via DMAIL_API_ADDR.
 	if !d.cfg.DisableHTTP {
 		httpSrv, ln, err := server.New(cfg.APIAddr, server.Deps{
-			Repo: d.repo, Version: Version, DND: d.dnd.Load, APIUsage: gmail.UsageSnapshot,
+			Repo: d.repo, Version: Version, Commit: Commit, BuildTime: BuildTime, DND: d.dnd.Load, APIUsage: gmail.UsageSnapshot,
 		})
 		if err != nil {
 			return err

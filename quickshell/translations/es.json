@@ -320,5 +320,33 @@
     "Delete label": "Eliminar etiqueta",
     "Delete the label “%1”?": "¿Eliminar la etiqueta «%1»?",
     "The label is removed from every thread that has it. Your mail is NOT deleted. This cannot be undone.": "La etiqueta se quita de todas las conversaciones que la tienen. Tu correo NO se elimina. Esta acción no se puede deshacer."
+  },
+  "settings tab": {
+    "General": "General",
+    "About": "Acerca de"
+  },
+  "about": {
+    "About Dux Mail": "Acerca de Dux Mail",
+    "About": "Acerca de",
+    "Daemon": "Daemon",
+    "Daemon offline": "Daemon desconectado",
+    "Multi-account Linux mail app with Go daemon, Quickshell UI, and native MCP server.": "Aplicación de correo multicuenta para Linux con daemon en Go, interfaz Quickshell y servidor MCP nativo.",
+    "GitHub": "GitHub",
+    "Releases": "Versiones",
+    "MCP Guide": "Guía MCP",
+    "Issues": "Incidencias",
+    "Built with Go and Quickshell (Qt 6) for the Dux Shell desktop. Supports Gmail (REST desktop sync and the official Google Workspace Gmail MCP gateway), Microsoft Graph, and IMAP/SMTP.": "Construido con Go y Quickshell (Qt 6) para el escritorio Dux Shell. Compatible con Gmail (sincronización REST de escritorio y pasarela MCP oficial de Google Workspace Gmail), Microsoft Graph e IMAP/SMTP.",
+    "Version": "Versión",
+    "Commit": "Commit",
+    "API": "API",
+    "Status": "Estado",
+    "Connected": "Conectado",
+    "Offline": "Desconectado",
+    "Accounts": "Cuentas",
+    "Built: %1": "Compilación: %1",
+    "IPC capabilities": "Capacidades IPC",
+    "License & credits": "Licencia y créditos",
+    "Dux Mail is free software licensed under GPL-3.0-or-later. Parts of the Quickshell UI and widgets are adapted from Dux Calendar (MIT License, Avenge Media LLC). Bundled fonts keep their respective licenses (Inter and Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).": "Dux Mail es software libre bajo licencia GPL-3.0-or-later. Partes de la interfaz Quickshell y los widgets están adaptadas de Dux Calendar (licencia MIT, Avenge Media LLC). Las fuentes incluidas conservan sus respectivas licencias (Inter y Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).",
+    "View GPL-3.0 license": "Ver licencia GPL-3.0"
   }
 }

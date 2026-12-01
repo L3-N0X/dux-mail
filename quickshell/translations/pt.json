@@ -320,5 +320,33 @@
     "Delete label": "Excluir marcador",
     "Delete the label “%1”?": "Excluir o marcador “%1”?",
     "The label is removed from every thread that has it. Your mail is NOT deleted. This cannot be undone.": "O marcador é removido de todas as conversas que o têm. Seus e-mails NÃO são excluídos. Esta ação não pode ser desfeita."
+  },
+  "settings tab": {
+    "General": "Geral",
+    "About": "Sobre"
+  },
+  "about": {
+    "About Dux Mail": "Sobre o Dux Mail",
+    "About": "Sobre",
+    "Daemon": "Daemon",
+    "Daemon offline": "Daemon desconectado",
+    "Multi-account Linux mail app with Go daemon, Quickshell UI, and native MCP server.": "Aplicativo de e-mail multiconta para Linux com daemon em Go, interface Quickshell e servidor MCP nativo.",
+    "GitHub": "GitHub",
+    "Releases": "Lançamentos",
+    "MCP Guide": "Guia MCP",
+    "Issues": "Problemas",
+    "Built with Go and Quickshell (Qt 6) for the Dux Shell desktop. Supports Gmail (REST desktop sync and the official Google Workspace Gmail MCP gateway), Microsoft Graph, and IMAP/SMTP.": "Construído com Go e Quickshell (Qt 6) para o desktop Dux Shell. Compatível com Gmail (sincronização REST de desktop e gateway MCP oficial do Google Workspace Gmail), Microsoft Graph e IMAP/SMTP.",
+    "Version": "Versão",
+    "Commit": "Commit",
+    "API": "API",
+    "Status": "Status",
+    "Connected": "Conectado",
+    "Offline": "Offline",
+    "Accounts": "Contas",
+    "Built: %1": "Compilação: %1",
+    "IPC capabilities": "Capacidades IPC",
+    "License & credits": "Licença e créditos",
+    "Dux Mail is free software licensed under GPL-3.0-or-later. Parts of the Quickshell UI and widgets are adapted from Dux Calendar (MIT License, Avenge Media LLC). Bundled fonts keep their respective licenses (Inter and Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).": "Dux Mail é software livre licenciado sob a GPL-3.0-or-later. Partes da interface Quickshell e dos widgets são adaptadas do Dux Calendar (licença MIT, Avenge Media LLC). As fontes incluídas mantêm suas respectivas licenças (Inter e Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).",
+    "View GPL-3.0 license": "Ver licença GPL-3.0"
   }
 }

@@ -112,8 +112,10 @@ type APIUsageStats struct {
 }
 
 type DaemonStatus struct {
-	Version  string         `json:"version"`
-	Accounts []AccountView  `json:"accounts"`
+	Version   string         `json:"version"`
+	Commit    string         `json:"commit,omitempty"`
+	BuildTime string         `json:"buildTime,omitempty"`
+	Accounts  []AccountView  `json:"accounts"`
 	Unread   int            `json:"unread"`
 	Queue    QueueStats     `json:"queue"`
 	DND      bool           `json:"dnd"`

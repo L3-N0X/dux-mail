@@ -12,20 +12,35 @@ FloatingWindow {
     id: modal
 
     title: I18n.tr("Settings", "settings title")
-    implicitWidth: 620
-    implicitHeight: 640
+    implicitWidth: 640
+    implicitHeight: 660
     minimumSize: Qt.size(540, 480)
     color: Theme.surface
     visible: false
 
     signal addAccountRequested
 
+    property int currentTab: 0
     readonly property var s: DankMailService.settingsData
 
     function show() {
+        currentTab = 0;
         DankMailService.refreshSettings();
         DankMailService.refreshAccounts();
+        DankMailService.refreshStatus();
         visible = true;
+    }
+
+    function showAbout() {
+        currentTab = 1;
+        DankMailService.refreshStatus();
+        DankMailService.refreshAccounts();
+        visible = true;
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        onActivated: modal.visible = false
     }
 
     function actionEnabled(key) {
@@ -73,6 +88,72 @@ FloatingWindow {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacingS
+
+            Repeater {
+                model: [
+                    {
+                        "index": 0,
+                        "icon": "tune",
+                        "label": I18n.tr("General", "settings tab")
+                    },
+                    {
+                        "index": 1,
+                        "icon": "info",
+                        "label": I18n.tr("About", "settings tab")
+                    }
+                ]
+
+                delegate: StyledRect {
+                    id: tabChip
+                    required property var modelData
+                    readonly property bool active: modal.currentTab === modelData.index
+
+                    width: tabRow.implicitWidth + Theme.spacingL * 2
+                    height: 34
+                    radius: 17
+                    color: active ? Theme.primaryContainer : Theme.surfaceContainerHigh
+
+                    Row {
+                        id: tabRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacingXS
+
+                        DankIcon {
+                            name: tabChip.modelData.icon
+                            size: Theme.iconSizeSmall
+                            color: tabChip.active ? Theme.onPrimaryContainer : Theme.surfaceTextMedium
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        StyledText {
+                            text: tabChip.modelData.label
+                            font.pixelSize: Theme.fontSizeSmall
+                            font.weight: tabChip.active ? Font.DemiBold : Font.Normal
+                            color: tabChip.active ? Theme.onPrimaryContainer : Theme.surfaceTextMedium
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    StateLayer {
+                        stateColor: Theme.primary
+                        cornerRadius: 17
+                        onClicked: {
+                            modal.currentTab = tabChip.modelData.index;
+                            if (modal.currentTab === 1)
+                                DankMailService.refreshStatus();
+                        }
+                    }
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+            }
+        }
+
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
@@ -82,6 +163,7 @@ FloatingWindow {
         DankFlickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: modal.currentTab === 0
             contentHeight: settingsColumn.implicitHeight
             clip: true
 
@@ -530,6 +612,12 @@ FloatingWindow {
                     Layout.fillWidth: true
                 }
             }
+        }
+
+        SettingsAboutPage {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: modal.currentTab === 1
         }
     }
 }
