@@ -403,7 +403,17 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 			return nil, fmt.Errorf("invalid url")
 		}
 		scheme := strings.ToLower(parsed.Scheme)
-		if scheme != "http" && scheme != "https" && scheme != "mailto" {
+		if scheme == "mailto" {
+			intent, err := parseMailtoURI(rawURL)
+			if err != nil {
+				return nil, err
+			}
+			d.touchActivity()
+			d.ensureUIVisible()
+			d.bus.Publish("ui.compose", intent.composePayload())
+			return "ok", nil
+		}
+		if scheme != "http" && scheme != "https" {
 			return nil, fmt.Errorf("unsupported url scheme %q", scheme)
 		}
 		_ = exec.Command("xdg-open", rawURL).Start()
@@ -583,11 +593,16 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 		return "ok", nil
 	})
 	// ui.compose shows the window with the compose modal open (bar
-	// widgets and scripts: `dmail ipc` or the plugin popout).
-	srv.Register("ui.compose", func(ctx context.Context, _ map[string]any) (any, error) {
+	// widgets and scripts: `dmail ipc` or the plugin popout), optionally
+	// pre-filled from a mailto URI or explicit draft fields.
+	srv.Register("ui.compose", func(ctx context.Context, p map[string]any) (any, error) {
+		payload, err := extractComposePayload(p)
+		if err != nil {
+			return nil, err
+		}
 		d.touchActivity()
 		d.ensureUIVisible()
-		d.bus.Publish("ui.compose", nil)
+		d.bus.Publish("ui.compose", payload)
 		return "ok", nil
 	})
 	// ui.showThread shows the window focused on one thread (local id). The

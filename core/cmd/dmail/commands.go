@@ -90,8 +90,31 @@ func init() {
 		runCmd,
 		&cobra.Command{Use: "daemon", Short: "Run headless (IPC + HTTP API, no UI)",
 			RunE: func(cmd *cobra.Command, args []string) error { return runDaemon("", false) }},
-		&cobra.Command{Use: "show", Short: "Show the triage window",
-			RunE: func(cmd *cobra.Command, args []string) error { return callSimple("ui.show", nil) }},
+		&cobra.Command{Use: "show [mailto-uri]", Short: "Show the triage window or compose a mailto: URI", Args: cobra.MaximumNArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if len(args) == 1 && strings.TrimSpace(args[0]) != "" {
+					raw := strings.TrimSpace(args[0])
+					if !isMailtoURI(raw) {
+						return fmt.Errorf("unsupported argument %q (expected a mailto: URI)", raw)
+					}
+					if _, err := parseMailtoURI(raw); err != nil {
+						return err
+					}
+					return callSimple("ui.compose", map[string]any{"mailto": raw})
+				}
+				return callSimple("ui.show", nil)
+			}},
+		&cobra.Command{Use: "compose [mailto-uri]", Short: "Open the compose window (optionally prefilled from a mailto: URI)", Args: cobra.MaximumNArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if len(args) == 1 && strings.TrimSpace(args[0]) != "" {
+					raw := strings.TrimSpace(args[0])
+					if _, err := parseMailtoURI(raw); err != nil {
+						return err
+					}
+					return callSimple("ui.compose", map[string]any{"mailto": raw})
+				}
+				return callSimple("ui.compose", nil)
+			}},
 		&cobra.Command{Use: "toggle", Short: "Toggle window visibility",
 			RunE: func(cmd *cobra.Command, args []string) error { return callSimple("ui.toggle", nil) }},
 		&cobra.Command{Use: "restart", Short: "Restart the daemon",

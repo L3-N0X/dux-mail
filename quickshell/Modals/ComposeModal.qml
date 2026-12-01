@@ -76,6 +76,44 @@ FloatingWindow {
         toInput.forceActiveFocus();
     }
 
+    function _uniqueNormalized(items) {
+        const out = [];
+        const seen = {};
+        const list = Array.isArray(items) ? items : [];
+        for (let i = 0; i < list.length; i++) {
+            const email = normalizeAddressToken(list[i]);
+            if (!email)
+                continue;
+            const key = email.toLowerCase();
+            if (seen[key])
+                continue;
+            seen[key] = true;
+            out.push(email);
+        }
+        return out;
+    }
+
+    function showPrefilled(p) {
+        resetFields();
+        if (p) {
+            recipients = _uniqueNormalized(p.to);
+            ccRecipients = _uniqueNormalized(p.cc);
+            bccRecipients = _uniqueNormalized(p.bcc);
+            showCcBcc = ccRecipients.length > 0 || bccRecipients.length > 0;
+            if (p.subject !== undefined && p.subject !== null)
+                subjectField.text = String(p.subject);
+            if (p.body !== undefined && p.body !== null)
+                bodyInput.text = String(p.body);
+        }
+        visible = true;
+        if (recipients.length === 0)
+            toInput.forceActiveFocus();
+        else if (subjectField.text.trim() === "")
+            subjectField.forceActiveFocus();
+        else
+            bodyInput.forceActiveFocus();
+    }
+
     function editDraft(d) {
         if (!d)
             return;

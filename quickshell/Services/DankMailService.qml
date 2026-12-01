@@ -246,7 +246,7 @@ Singleton {
 
     signal connectionStateChanged
     signal windowActionRequested(string action)
-    signal composeRequested
+    signal composeRequested(var payload)
     signal editDraftRequested(string draftId)
     signal showThreadRequested(int threadId)
     signal replyThreadRequested(int threadId)
@@ -408,7 +408,7 @@ Singleton {
             break;
         case "ui.compose":
             windowActionRequested("show");
-            composeRequested();
+            composeRequested(event.payload || null);
             break;
         case "ui.editDraft":
             windowActionRequested("show");

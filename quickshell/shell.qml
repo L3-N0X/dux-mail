@@ -63,6 +63,7 @@ ShellRoot {
     property int pendingThreadId: -1
     property bool pendingReply: false
     property bool pendingCompose: false
+    property var pendingComposePayload: null
     property string pendingDraftId: ""
 
     function applyPending() {
@@ -77,8 +78,9 @@ ShellRoot {
             pendingReply = false;
         }
         if (pendingCompose) {
-            windowLoader.item.openCompose();
+            windowLoader.item.openCompose(pendingComposePayload);
             pendingCompose = false;
+            pendingComposePayload = null;
         }
         if (pendingDraftId !== "") {
             windowLoader.item.openDraftById(pendingDraftId);
@@ -103,8 +105,9 @@ ShellRoot {
             root.showAndFocus();
             root.applyPending();
         }
-        function onComposeRequested() {
+        function onComposeRequested(payload) {
             root.pendingCompose = true;
+            root.pendingComposePayload = payload || null;
             root.showAndFocus();
             root.applyPending();
         }

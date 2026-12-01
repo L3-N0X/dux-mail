@@ -1,10 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Dux Mail
+GenericName=Email
 Comment=Mail notifier, triage, and MCP server for your desktop
-Exec=dmail show
+Exec=dmail show %u
 Icon=duxmail
 StartupWMClass=org.arqueon.duxmail
+SingleMainWindow=true
 Terminal=false
-Categories=Network;Email;
+Categories=Network;Email;Qt;
+Keywords=mail;gmail;outlook;imap;inbox;mailto;mcp;
+MimeType=x-scheme-handler/mailto;
 StartupNotify=false

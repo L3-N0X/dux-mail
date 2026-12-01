@@ -458,8 +458,11 @@ FloatingWindow {
         Qt.callLater(() => replyInput.forceActiveFocus());
     }
 
-    function openCompose() {
-        composeModal.show();
+    function openCompose(payload) {
+        if (payload && (payload.to || payload.cc || payload.bcc || payload.subject || payload.body))
+            composeModal.showPrefilled(payload);
+        else
+            composeModal.show();
     }
 
     function openDraftById(draftId) {
