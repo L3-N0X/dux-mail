@@ -493,7 +493,7 @@ FloatingWindow {
 
                         StyledText {
                             Layout.fillWidth: true
-                            text: I18n.tr("Leave “Use this client for an AI-powered agent” unchecked here. If you also connect AI agents via dmail mcp, configure a second AI-agent Desktop client under Settings → AI / MCP.", "account wizard")
+                            text: I18n.tr("When creating this Desktop OAuth client in Google Cloud Console (Google Auth Platform → Clients), leave “Use this client for an AI-powered agent” unchecked — that checkbox is in Google Cloud Console, not inside Dux Mail. For AI agents via dmail mcp, configure a second Desktop client under Settings → AI / MCP.", "account wizard")
                             font.pixelSize: Theme.fontSizeSmall
                             color: Theme.surfaceTextMedium
                             wrapMode: Text.WordWrap

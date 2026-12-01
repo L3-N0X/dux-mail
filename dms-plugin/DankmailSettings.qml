@@ -110,7 +110,7 @@ PluginSettings {
 
                 StyledText {
                     width: parent.width
-                    text: I18n.trFor("dankmailUnread", "Open Dux Mail (Add account) or run dmail account setup google + dmail account add google. For Gmail desktop sync, create a Desktop OAuth client with “Use this client for an AI-powered agent” unchecked. Microsoft Graph and IMAP/SMTP accounts are configured here too.")
+                    text: I18n.trFor("dankmailUnread", "Open Dux Mail (Add account) or run dmail account setup google + dmail account add google. For Gmail desktop sync, create a Desktop OAuth client in Google Cloud Console (Google Auth Platform → Clients) with “Use this client for an AI-powered agent” unchecked. Microsoft Graph and IMAP/SMTP accounts are configured here too.")
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.surfaceVariantText
                     wrapMode: Text.WordWrap
@@ -132,7 +132,7 @@ PluginSettings {
 
                 StyledText {
                     width: parent.width
-                    text: I18n.trFor("dankmailUnread", "For Gmail, Google requires a second Desktop OAuth client with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.")
+                    text: I18n.trFor("dankmailUnread", "For Gmail, Google requires a second Desktop OAuth client in Google Cloud Console (Google Auth Platform → Clients) with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.")
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.surfaceVariantText
                     wrapMode: Text.WordWrap

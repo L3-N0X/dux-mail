@@ -270,7 +270,7 @@ Item {
 
                             StyledText {
                                 Layout.fillWidth: true
-                                text: I18n.tr("Leave “Use this client for an AI-powered agent” UNCHECKED. Set up via Add account or dmail account setup google + dmail account add google. Powers desktop sync, the DankBar widget, CLI, and attachments.", "mcp")
+                                text: I18n.tr("In Google Cloud Console (Google Auth Platform → Clients), leave “Use this client for an AI-powered agent” UNCHECKED when creating this Desktop app client. Set up via Add account or dmail account setup google + dmail account add google. Powers desktop sync, the DankBar widget, CLI, and attachments.", "mcp")
                                 font.pixelSize: Theme.fontSizeSmall
                                 color: Theme.surfaceTextMedium
                                 wrapMode: Text.WordWrap
@@ -300,7 +300,7 @@ Item {
 
                             StyledText {
                                 Layout.fillWidth: true
-                                text: I18n.tr("Create a SECOND Desktop app client with “Use this client for an AI-powered agent” CHECKED and Gmail MCP Service enabled, then configure it via dmail mcp auth setup and dmail mcp auth login.", "mcp")
+                                text: I18n.tr("In Google Cloud Console (Google Auth Platform → Clients), create a SECOND Desktop app client with “Use this client for an AI-powered agent” CHECKED and Gmail MCP Service enabled, then configure it via dmail mcp auth setup and dmail mcp auth login.", "mcp")
                                 font.pixelSize: Theme.fontSizeSmall
                                 color: Theme.surfaceTextMedium
                                 wrapMode: Text.WordWrap
@@ -374,7 +374,7 @@ Item {
 
                         StyledText {
                             Layout.fillWidth: true
-                            text: I18n.tr("3. Create a SECOND Desktop app OAuth client with “Use this client for an AI-powered agent” checked and download its JSON.", "mcp")
+                            text: I18n.tr("3. In Google Cloud Console (Google Auth Platform → Clients), create a SECOND Desktop app OAuth client with “Use this client for an AI-powered agent” checked and download its JSON.", "mcp")
                             font.pixelSize: Theme.fontSizeSmall
                             color: Theme.surfaceTextMedium
                             wrapMode: Text.WordWrap
