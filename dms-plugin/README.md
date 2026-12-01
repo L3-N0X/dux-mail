@@ -48,6 +48,21 @@ systemctl --user enable --now dmail
 See the [main Dux Mail README](https://github.com/arqueon/dux-mail#readme) for
 account setup, `dmail mcp` agent integration, packaging, and daemon documentation.
 
+## Account Setup vs. Gmail MCP (Two Separate OAuth Clients)
+
+Accounts are managed by the Dux Mail app / `dmail` daemon, not inside this panel plugin:
+
+- **1. Desktop mail accounts (Client 1 — human mail):** Add your Gmail, Microsoft Graph, or IMAP/SMTP accounts in Dux Mail (**Add account**) or via CLI (`dmail account setup google` then `dmail account add google`). For Gmail desktop sync, create a regular Desktop app OAuth client with *"Use this client for an AI-powered agent"* **unchecked**. See [docs/gmail-setup.md](../docs/gmail-setup.md).
+- **2. AI agents / `dmail mcp` (Client 2 — Gmail MCP only):** Because Google forbids wrapping desktop Gmail REST or IMAP data into MCP, Gmail accounts used by AI agents require a **second** Desktop app OAuth client with **"Use this client for an AI-powered agent" checked** and `gmailmcp.googleapis.com` enabled (both clients can share the same billing-free Google Cloud project). Then configure it in CLI or inspect status in Dux Mail under **Settings → AI / MCP**:
+
+```sh
+dmail mcp auth setup --client-json ~/Downloads/agent_client_secret.json
+dmail mcp auth login   # once per Gmail account (--no-browser over SSH)
+dmail mcp auth test    # verify live connectivity to gmailmcp.googleapis.com
+```
+
+Microsoft Graph and generic IMAP/SMTP accounts need **no** second OAuth client — they work in `dmail mcp` as soon as they are added in Dux Mail. See [docs/gmail-mcp-setup.md](../docs/gmail-mcp-setup.md).
+
 ## Source of truth
 
 The canonical plugin source is this directory. Note that the internal DMS plugin

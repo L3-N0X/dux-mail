@@ -36,4 +36,105 @@ PluginSettings {
         description: I18n.trFor("dankmailUnread", "Show a small dot while Dux Mail's DND mode is active")
         defaultValue: true
     }
+
+    Rectangle {
+        width: parent.width
+        implicitHeight: setupCol.implicitHeight + Theme.spacingL * 2
+        radius: Theme.cornerRadius
+        color: Theme.surfaceContainerHigh
+
+        Column {
+            id: setupCol
+            anchors {
+                left: parent.left
+                right: parent.right
+                top: parent.top
+                margins: Theme.spacingL
+            }
+            spacing: Theme.spacingM
+
+            Row {
+                width: parent.width
+                spacing: Theme.spacingS
+
+                DIcon {
+                    name: "smart_toy"
+                    size: Theme.iconSizeSmall
+                    color: Theme.primary
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                StyledText {
+                    text: I18n.trFor("dankmailUnread", "Accounts & Gmail MCP setup")
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: Font.Medium
+                    color: Theme.surfaceText
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: Theme.spacingXS
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.trFor("dankmailUnread", "1. Desktop mail accounts (Client 1)")
+                    font.pixelSize: Theme.fontSizeSmall
+                    font.weight: Font.Medium
+                    color: Theme.surfaceText
+                    wrapMode: Text.WordWrap
+                }
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.trFor("dankmailUnread", "Configure your Gmail, Microsoft Graph, or IMAP accounts inside the Dux Mail app (Add account) or via dmail account setup google + dmail account add google. For Gmail desktop sync, keep “Use this client for an AI-powered agent” unchecked.")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: Theme.spacingXS
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.trFor("dankmailUnread", "2. AI agents / dmail mcp (Client 2)")
+                    font.pixelSize: Theme.fontSizeSmall
+                    font.weight: Font.Medium
+                    color: Theme.primary
+                    wrapMode: Text.WordWrap
+                }
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.trFor("dankmailUnread", "For Gmail, Google requires a second Desktop OAuth client with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            Flow {
+                width: parent.width
+                spacing: Theme.spacingS
+
+                DButton {
+                    variant: "tonal"
+                    iconName: "mail"
+                    text: I18n.trFor("dankmailUnread", "Gmail accounts guide")
+                    onClicked: Qt.openUrlExternally("https://github.com/arqueon/dux-mail/blob/main/docs/gmail-setup.md")
+                }
+
+                DButton {
+                    variant: "tonal"
+                    iconName: "smart_toy"
+                    text: I18n.trFor("dankmailUnread", "Gmail MCP guide")
+                    onClicked: Qt.openUrlExternally("https://github.com/arqueon/dux-mail/blob/main/docs/gmail-mcp-setup.md")
+                }
+            }
+        }
+    }
 }

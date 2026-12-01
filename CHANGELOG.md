@@ -2,6 +2,16 @@
 
 All notable changes to **Dux Mail** (`dux-mail`, formerly **DankMail** — `dmail` daemon, `dmail mcp` server, Quickshell UI, and the `dankmailUnread` / **Dux Mail Unread** Dux Shell companion) are documented in this file.
 
+## [0.7.2] - 2026-12-01
+
+### Added — In-App & Plugin Setup Guidance (`Accounts` vs `Gmail MCP`)
+- Added read-only `mcp.status` IPC handler in `dmail` (`core/cmd/dmail/mcp_auth.go`, `handlers.go`) sharing the open daemon SQLite connection safely and returning Client 2 + per-account `gmailmcp` readiness without exposing secrets.
+- Added **Settings → AI / MCP** (`quickshell/Modals/SettingsMCPPage.qml`) showing live Client 2 & per-account readiness, Client 1 vs. Client 2 separation, copyable CLI commands (`dmail mcp auth setup/login/test`, `claude mcp add`), and Google Cloud Console links, plus a Gmail wizard dual-OAuth callout in `AccountAddModal.qml` and complete `en`/`es`/`pt` translations.
+- Added an **Accounts & Gmail MCP setup** guide card inside Dux Shell plugin settings (`dms-plugin/DankmailSettings.qml` + Spanish translations) with quick links to [docs/gmail-setup.md](docs/gmail-setup.md) and [docs/gmail-mcp-setup.md](docs/gmail-mcp-setup.md).
+
+### Changed — Descriptions & GitHub Documentation
+- Updated `dms-plugin/plugin.json` (`0.7.2`), `dms-plugin/README.md`, `README.md`, and `docs/gmail-*.md` so desktop account setup (Client 1) and Gmail MCP setup (Client 2) are clearly separated alongside a cleaner Dux Plugins catalog description.
+
 ## [0.7.1] - 2026-11-30
 
 ### Added — About Page & Daemon Build Metadata

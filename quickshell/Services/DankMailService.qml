@@ -40,6 +40,7 @@ Singleton {
     property string daemonVersion: ""
     property string daemonCommit: ""
     property string daemonBuildTime: ""
+    property var mcpStatus: null
 
     property var accounts: []
     property var threads: []
@@ -299,6 +300,7 @@ Singleton {
                 root.daemonVersion = "";
                 root.daemonCommit = "";
                 root.daemonBuildTime = "";
+                root.mcpStatus = null;
                 root.pendingRequests = {};
                 if (root._archiveHistory) root._archiveHistory.reset("", false);
                 if (root._threadSearch)
@@ -474,6 +476,7 @@ Singleton {
         refreshMicrosoftSetupSteps();
         refreshSettings();
         refreshStatus();
+        refreshMCPStatus();
     }
 
     function refreshDrafts(remote) {
@@ -551,6 +554,14 @@ Singleton {
             daemonBuildTime = resp.result.buildTime || "";
             if (resp.result.dnd !== undefined)
                 dndEnabled = !!resp.result.dnd;
+        });
+    }
+
+    function refreshMCPStatus() {
+        sendRequest("mcp.status", null, resp => {
+            if (resp.error || !resp.result)
+                return;
+            mcpStatus = resp.result;
         });
     }
 

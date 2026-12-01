@@ -58,7 +58,7 @@ If you have not already configured human desktop mail in Dux Mail, also follow [
    Optional flags:
    - `--scopes full|draft|readonly` (`full` default; `draft` omits `gmail.send`; `readonly` requests `gmail.readonly`)
    - `--endpoint auto|v1|v1self`
-7. **Verify configuration and live upstream connectivity:**
+7. **Verify configuration and live upstream connectivity** *(or check live Client 2 and per-account status inside Dux Mail under **Settings → AI / MCP**)*:
    ```bash
    dmail mcp auth status
    dmail mcp auth test

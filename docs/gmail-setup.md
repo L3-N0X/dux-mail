@@ -84,6 +84,8 @@ If you connect Gmail accounts to `dmail mcp` (Claude Code, Gemini CLI / Antigrav
    dmail mcp auth test
    ```
 
+*(You can also check live Client 2 and per-account MCP readiness inside Dux Mail under **Settings → AI / MCP**.)*
+
 See [Official Google Workspace Gmail MCP Setup](gmail-mcp-setup.md) (or run `dmail mcp auth guide`) for full details on `/mcp/v1` HITL approvals vs. headless `/mcp/v1self --no-daemon`, quotas, and non-Google IMAP/Microsoft accounts.
 
 ## Synchronization and quota errors

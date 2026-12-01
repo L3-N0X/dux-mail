@@ -28,11 +28,19 @@ FloatingWindow {
         DankMailService.refreshSettings();
         DankMailService.refreshAccounts();
         DankMailService.refreshStatus();
+        DankMailService.refreshMCPStatus();
+        visible = true;
+    }
+
+    function showMCP() {
+        currentTab = 1;
+        DankMailService.refreshMCPStatus();
+        DankMailService.refreshAccounts();
         visible = true;
     }
 
     function showAbout() {
-        currentTab = 1;
+        currentTab = 2;
         DankMailService.refreshStatus();
         DankMailService.refreshAccounts();
         visible = true;
@@ -101,6 +109,11 @@ FloatingWindow {
                     },
                     {
                         "index": 1,
+                        "icon": "smart_toy",
+                        "label": I18n.tr("AI / MCP", "settings tab")
+                    },
+                    {
+                        "index": 2,
                         "icon": "info",
                         "label": I18n.tr("About", "settings tab")
                     }
@@ -143,6 +156,8 @@ FloatingWindow {
                         onClicked: {
                             modal.currentTab = tabChip.modelData.index;
                             if (modal.currentTab === 1)
+                                DankMailService.refreshMCPStatus();
+                            else if (modal.currentTab === 2)
                                 DankMailService.refreshStatus();
                         }
                     }
@@ -614,10 +629,16 @@ FloatingWindow {
             }
         }
 
-        SettingsAboutPage {
+        SettingsMCPPage {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: modal.currentTab === 1
+        }
+
+        SettingsAboutPage {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: modal.currentTab === 2
         }
     }
 }

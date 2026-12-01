@@ -73,15 +73,35 @@ Label tools (Gmail accounts): `list_labels` (every mode), `label_threads` (`draf
 
 All message bodies, snippets, and text attachment previews returned to agents are wrapped in `<untrusted_email_content>` / `<untrusted_attachment_content>` boundaries to mitigate indirect prompt injection.
 
-### Gmail MCP & Dual OAuth Clients
+### Account Setup vs. Gmail MCP (Two Separate Google OAuth Clients)
 
-To comply with Google's **Workspace AI Tools Addendum** (effective **February 1, 2027**), `dmail mcp` does **not** expose Gmail REST or IMAP mail as a DIY MCP wrapper. Instead, Gmail tools call Google's official `https://gmailmcp.googleapis.com` MCP server using a dedicated AI-agent OAuth client:
+Because Google's **Workspace AI Tools Addendum** (effective **February 1, 2027**) prohibits wrapping Gmail REST API or IMAP responses for LLMs, Dux Mail separates **human mail** from **Gmail AI-agent MCP** across two distinct OAuth Desktop clients:
 
-*   **Using Dux Mail desktop + `dmail mcp`:** configure **both** Google OAuth Desktop clients — **Client 1** for human desktop mail (AI-agent checkbox **unchecked**, via the UI wizard or `dmail account setup google`) **and Client 2** for AI agents (**"Use this client for an AI-powered agent" checked**, via `dmail mcp auth setup` + `dmail mcp auth login`).
-*   **Using headless `dmail mcp --no-daemon` only (no desktop mail UI):** configure **Client 2** only (`dmail mcp --mode draft --gmail-endpoint v1self --no-daemon` for unattended servers).
-*   **Non-Google accounts (IMAP, Microsoft Graph):** continue working locally via `dmail mcp` without extra Google OAuth setup.
+| Use case | Which client(s) | How to configure |
+|---|---|---|
+| **Desktop mail, DMS bar & human CLI only** | **Client 1 only** (*Desktop Mail*, AI-agent box **unchecked**) | In-app **Add account** wizard or `dmail account setup google` → `dmail account add google` ([`docs/gmail-setup.md`](docs/gmail-setup.md)) |
+| **Desktop mail + AI agents (`dmail mcp`)** | **Both Client 1 and Client 2** (2 separate Desktop clients) | **Client 1** for desktop mail **plus** **Client 2** (*AI-powered agent* **checked**, `gmailmcp.googleapis.com`) via `dmail mcp auth setup` + `dmail mcp auth login` |
+| **Headless MCP server only (`--no-daemon`)** | **Client 2 only** | `dmail mcp auth setup` + `dmail mcp auth login --no-browser` → run `dmail mcp --mode draft --gmail-endpoint v1self --no-daemon` |
+| **Microsoft Graph & IMAP/SMTP** | Normal account config only | Add via **Add account** or `dmail account add`; works in `dmail mcp` automatically with no extra Google OAuth client |
 
-Run `dmail mcp auth guide` or see [docs/gmail-mcp-setup.md](docs/gmail-mcp-setup.md) for the step-by-step walkthrough.
+> **One Google Cloud project works for both:** You can create **Client 1** and **Client 2** in the same Google Cloud project. Keep Cloud Billing **disabled** to stay on Google's free **Standard Tier** (5,000 MCP requests/day starting April 1, 2027), set Audience to **External → Publish app** (leave App logo empty to avoid verification and 7-day refresh-token expiry), and inspect live status anytime inside the app under **Settings → AI / MCP**.
+
+**1. Desktop mail setup (Client 1 — regular Desktop OAuth client):**
+```bash
+dmail account setup google --client-json ~/Downloads/desktop_client_secret.json
+dmail account add google
+```
+
+**2. AI-agent MCP setup (Client 2 — “Use this client for an AI-powered agent” checked):**
+```bash
+# Enable gmailmcp.googleapis.com and add openid + userinfo.email + gmail.modify + gmail.labels (+ gmail.send)
+dmail mcp auth setup --client-json ~/Downloads/agent_client_secret.json
+dmail mcp auth login   # once per Gmail account (pass --no-browser on headless/SSH hosts)
+dmail mcp auth status
+dmail mcp auth test
+```
+
+Run `dmail mcp auth guide` or see [`docs/gmail-setup.md`](docs/gmail-setup.md) and [`docs/gmail-mcp-setup.md`](docs/gmail-mcp-setup.md) for the full Google Cloud walkthrough.
 
 ### Agent Configuration Examples
 

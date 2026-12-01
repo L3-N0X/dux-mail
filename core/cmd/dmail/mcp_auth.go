@@ -15,6 +15,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/arqueon/dux-mail/core/config"
+	"github.com/arqueon/dux-mail/core/ent"
 	entaccount "github.com/arqueon/dux-mail/core/ent/account"
 	"github.com/arqueon/dux-mail/core/internal/gmailmcp"
 	"github.com/arqueon/dux-mail/core/internal/keyring"
@@ -348,6 +349,10 @@ type mcpAuthStatusEntry struct {
 }
 
 func collectMCPAuthStatus(cfg *config.Config) (mcpAuthStatusReport, error) {
+	return collectMCPAuthStatusWithDB(context.Background(), cfg, nil)
+}
+
+func collectMCPAuthStatusWithDB(ctx context.Context, cfg *config.Config, existingDB *ent.Client) (mcpAuthStatusReport, error) {
 	creds, err := oauth.ResolveGoogleAgentClient(oauth.ClientCreds{}, cfg.GoogleAgentClientID, cfg.GoogleAgentClientSecret)
 	clientReady := err == nil && creds.ClientID != "" && creds.ClientSecret != ""
 
@@ -380,32 +385,36 @@ func collectMCPAuthStatus(cfg *config.Config) (mcpAuthStatusReport, error) {
 	}
 
 	// Include local DB Gmail accounts not yet migrated to agent MCP.
-	dbPath := cfg.DatabasePath
-	if dbPath == "" {
-		dbPath = paths.DatabasePath()
-	}
-	if _, statErr := os.Stat(dbPath); statErr == nil {
-		ctx := context.Background()
-		if db, derr := repo.OpenFile(ctx, dbPath); derr == nil {
-			accts, _ := db.Account.Query().Where(entaccount.TypeEQ(entaccount.TypeGmail)).All(ctx)
-			_ = db.Close()
-			for _, a := range accts {
-				em := strings.ToLower(strings.TrimSpace(a.Email))
-				if seen[em] {
-					continue
-				}
-				seen[em] = true
-				st := gw.AccountStatus(a.ID.String(), em)
-				entries = append(entries, mcpAuthStatusEntry{
-					AccountID: a.ID.String(),
-					Email:     em,
-					Status:    st.Status,
-					Ready:     st.Ready,
-					Endpoint:  "auto",
-					Message:   st.Message,
-				})
+	var dbAccts []*ent.Account
+	if existingDB != nil {
+		dbAccts, _ = existingDB.Account.Query().Where(entaccount.TypeEQ(entaccount.TypeGmail)).All(ctx)
+	} else {
+		dbPath := cfg.DatabasePath
+		if dbPath == "" {
+			dbPath = paths.DatabasePath()
+		}
+		if _, statErr := os.Stat(dbPath); statErr == nil {
+			if db, derr := repo.OpenFile(ctx, dbPath); derr == nil {
+				dbAccts, _ = db.Account.Query().Where(entaccount.TypeEQ(entaccount.TypeGmail)).All(ctx)
+				_ = db.Close()
 			}
 		}
+	}
+	for _, a := range dbAccts {
+		em := strings.ToLower(strings.TrimSpace(a.Email))
+		if seen[em] {
+			continue
+		}
+		seen[em] = true
+		st := gw.AccountStatus(a.ID.String(), em)
+		entries = append(entries, mcpAuthStatusEntry{
+			AccountID: a.ID.String(),
+			Email:     em,
+			Status:    st.Status,
+			Ready:     st.Ready,
+			Endpoint:  "auto",
+			Message:   st.Message,
+		})
 	}
 
 	return mcpAuthStatusReport{

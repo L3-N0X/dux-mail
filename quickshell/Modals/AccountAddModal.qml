@@ -462,6 +462,45 @@ FloatingWindow {
                     }
                 }
 
+                StyledRect {
+                    visible: modal.selectedProvider === "gmail"
+                    Layout.fillWidth: true
+                    implicitHeight: mcpHintCol.implicitHeight + Theme.spacingM * 2
+                    color: Theme.surfaceContainerHigh
+                    border.width: 1
+                    border.color: Theme.outlineLight
+                    radius: Theme.cornerRadius
+
+                    ColumnLayout {
+                        id: mcpHintCol
+                        anchors.fill: parent
+                        anchors.margins: Theme.spacingM
+                        spacing: Theme.spacingXS
+
+                        RowLayout {
+                            spacing: Theme.spacingS
+                            DankIcon {
+                                name: "smart_toy"
+                                size: Theme.iconSizeSmall
+                                color: Theme.primary
+                            }
+                            StyledText {
+                                text: I18n.tr("Desktop mail client only (Client 1)", "account wizard")
+                                font.weight: Font.Medium
+                                color: Theme.surfaceText
+                            }
+                        }
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            text: I18n.tr("Leave “Use this client for an AI-powered agent” unchecked here. If you also connect AI agents via dmail mcp, configure a second AI-agent Desktop client under Settings → AI / MCP.", "account wizard")
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceTextMedium
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+
                 StyledText {
                     visible: modal.flowError !== ""
                     Layout.fillWidth: true

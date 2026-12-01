@@ -115,5 +115,26 @@
   },
   "No drafts.": {
     "No drafts.": "No hay borradores."
+  },
+  "Accounts & Gmail MCP setup": {
+    "Accounts & Gmail MCP setup": "Configuración de cuentas y Gmail MCP"
+  },
+  "1. Desktop mail accounts (Client 1)": {
+    "1. Desktop mail accounts (Client 1)": "1. Cuentas de correo de escritorio (Cliente 1)"
+  },
+  "Configure your Gmail, Microsoft Graph, or IMAP accounts inside the Dux Mail app (Add account) or via dmail account setup google + dmail account add google. For Gmail desktop sync, keep “Use this client for an AI-powered agent” unchecked.": {
+    "Configure your Gmail, Microsoft Graph, or IMAP accounts inside the Dux Mail app (Add account) or via dmail account setup google + dmail account add google. For Gmail desktop sync, keep “Use this client for an AI-powered agent” unchecked.": "Configura tus cuentas de Gmail, Microsoft Graph o IMAP en la aplicación Dux Mail (Añadir cuenta) o con dmail account setup google + dmail account add google. Para la sincronización de escritorio en Gmail, deja desmarcada «Usar este cliente para un agente potenciado por IA»."
+  },
+  "2. AI agents / dmail mcp (Client 2)": {
+    "2. AI agents / dmail mcp (Client 2)": "2. Agentes de IA / dmail mcp (Cliente 2)"
+  },
+  "For Gmail, Google requires a second Desktop OAuth client with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.": {
+    "For Gmail, Google requires a second Desktop OAuth client with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.": "Para Gmail, Google exige un segundo cliente OAuth Desktop con «Usar este cliente para un agente potenciado por IA» marcada y Gmail MCP Service (gmailmcp.googleapis.com) habilitado (sirve el mismo proyecto de Google Cloud, sin facturación). Ejecuta dmail mcp auth setup --client-json <archivo>, dmail mcp auth login y dmail mcp auth test — o abre Ajustes → IA / MCP en Dux Mail. Las cuentas Microsoft Graph e IMAP funcionan automáticamente sin segundo cliente OAuth."
+  },
+  "Gmail accounts guide": {
+    "Gmail accounts guide": "Guía de cuentas Gmail"
+  },
+  "Gmail MCP guide": {
+    "Gmail MCP guide": "Guía de Gmail MCP"
   }
 }

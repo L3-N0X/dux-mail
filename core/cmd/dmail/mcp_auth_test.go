@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/arqueon/dux-mail/core/config"
 	"github.com/arqueon/dux-mail/core/internal/oauth"
+	"github.com/arqueon/dux-mail/core/repo"
 )
 
 func TestMCPAuthSetupRejectsHumanDesktopCollisionAndStatusHidesSecrets(t *testing.T) {
@@ -55,6 +57,13 @@ func TestMCPAuthSetupRejectsHumanDesktopCollisionAndStatusHidesSecrets(t *testin
 	}
 
 	// Save one agent account and verify collectMCPAuthStatus never exposes secrets.
+	if err := oauth.SaveDefaultClientCreds("google-agent", oauth.ClientCreds{
+		ClientID:     "agent-test-id",
+		ClientSecret: "agent-test-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := oauth.SaveAgentAccount(oauth.AgentAccount{
 		AccountID: "acct-uuid-1",
 		Email:     "arqueo@example.org",
@@ -109,6 +118,79 @@ func TestMCPAuthGuideContainsRequiredSetupDetails(t *testing.T) {
 	} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("guide missing %q", want)
+		}
+	}
+}
+
+func TestCollectMCPAuthStatusWithDBIncludesUnmigratedAccount(t *testing.T) {
+	zkeyring.MockInit()
+	tmp := t.TempDir()
+	t.Setenv("DMAIL_OAUTH_CLIENTS_PATH", filepath.Join(tmp, "oauth-clients.json"))
+	t.Setenv("DMAIL_MCP_TOKENS_PATH", filepath.Join(tmp, "mcp-agent-tokens.json"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "cfg"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	db, err := repo.OpenFile(ctx, filepath.Join(tmp, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	readyAcct, err := db.Account.Create().SetType("gmail").SetEmail("ready@example.org").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Account.Create().SetType("gmail").SetEmail("pending@example.org").Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := oauth.SaveDefaultClientCreds("google-agent", oauth.ClientCreds{
+		ClientID:     "agent-test-id",
+		ClientSecret: "agent-test-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := oauth.SaveAgentAccount(oauth.AgentAccount{
+		AccountID: readyAcct.ID.String(),
+		Email:     "ready@example.org",
+		Endpoint:  "v1",
+		Scopes:    oauth.GmailMCPDraftScopes,
+		Token: &oauth2.Token{
+			AccessToken:  "secret-access-token",
+			RefreshToken: "secret-refresh-token",
+			Expiry:       time.Now().Add(time.Hour),
+		},
+		UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := collectMCPAuthStatusWithDB(ctx, cfg, db)
+	if err != nil {
+		t.Fatalf("collectMCPAuthStatusWithDB: %v", err)
+	}
+	if len(rep.Accounts) != 2 {
+		t.Fatalf("expected 2 Gmail accounts, got %d: %+v", len(rep.Accounts), rep.Accounts)
+	}
+	byEmail := map[string]mcpAuthStatusEntry{}
+	for _, a := range rep.Accounts {
+		byEmail[a.Email] = a
+	}
+	if !byEmail["ready@example.org"].Ready || byEmail["pending@example.org"].Ready {
+		t.Fatalf("unexpected readiness flags: %+v", byEmail)
+	}
+	raw, _ := json.Marshal(rep)
+	for _, secret := range []string{"secret-access-token", "secret-refresh-token", "agent-test-secret"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("status leaked secret %q", secret)
 		}
 	}
 }
