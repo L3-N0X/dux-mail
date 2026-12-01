@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -156,6 +157,7 @@ func init() {
 		configCmd(),
 		sendCmd(),
 		mcpCmd(),
+		defaultMailCmd(),
 		&cobra.Command{Use: "version", Short: "Print version information",
 			Run: func(cmd *cobra.Command, args []string) {
 				fmt.Printf("dmail %s (commit %s, built %s)\n", Version, Commit, BuildTime)
@@ -518,4 +520,51 @@ func sendCmd() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "auto", "body format: auto, markdown, plain, or html")
 	cmd.Flags().StringSliceVar(&attachments, "attach", nil, "file path(s) to attach")
 	return cmd
+}
+
+func defaultMailCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "default-mail [status|set]",
+		Short: "Check or set Dux Mail as the default mailto: handler",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			action := "status"
+			if len(args) == 1 {
+				action = strings.ToLower(strings.TrimSpace(args[0]))
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			var (
+				st  defaultMailStatus
+				err error
+			)
+			switch action {
+			case "", "status":
+				st, err = queryDefaultMail(ctx)
+			case "set":
+				st, err = setDefaultMail(ctx)
+			default:
+				return fmt.Errorf("default-mail takes status|set (got %q)", action)
+			}
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				raw, _ := json.Marshal(st)
+				fmt.Println(string(raw))
+				return nil
+			}
+			if st.IsDefault {
+				fmt.Printf("%s (default)\n", st.DesktopID)
+				return nil
+			}
+			if st.DesktopID == "" {
+				fmt.Println("none (run 'dmail default-mail set' to use Dux Mail)")
+				return nil
+			}
+			fmt.Printf("%s (run 'dmail default-mail set' to switch to %s)\n", st.DesktopID, desktopEntryID)
+			return nil
+		},
+	}
 }

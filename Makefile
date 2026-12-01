@@ -27,7 +27,7 @@ DMS_PLUGIN_DIR=dms-plugin
 DMS_PLUGIN_ID=dankmailUnread
 DMS_PLUGIN_INSTALL_DIR=$(USER_CONFIG_HOME)/DankMaterialShell/plugins/$(DMS_PLUGIN_ID)
 
-.PHONY: all build dev run clean test fmt vet generate install install-bin install-shell install-icon install-desktop install-systemd install-dms-plugin uninstall uninstall-bin uninstall-shell uninstall-icon uninstall-desktop uninstall-systemd uninstall-dms-plugin help
+.PHONY: all build dev run clean test fmt vet generate install install-bin install-shell install-icon install-desktop install-systemd install-dms-plugin set-default-mail uninstall uninstall-bin uninstall-shell uninstall-icon uninstall-desktop uninstall-systemd uninstall-dms-plugin help
 
 all: build
 
@@ -76,7 +76,18 @@ install-icon:
 install-desktop:
 	@echo "Installing desktop entry..."
 	@install -D -m 644 $(ASSETS_DIR)/$(DESKTOP_ID).desktop $(DESTDIR)$(APPLICATIONS_DIR)/$(DESKTOP_ID).desktop
-	@if [ -z "$(DESTDIR)" ]; then update-desktop-database -q $(APPLICATIONS_DIR) 2>/dev/null || true; fi
+	@if [ -z "$(DESTDIR)" ]; then \
+		update-desktop-database -q $(APPLICATIONS_DIR) 2>/dev/null || true; \
+		if [ "$$(id -u)" -ne 0 ] && command -v xdg-mime >/dev/null 2>&1; then \
+			if [ -z "$$(xdg-mime query default x-scheme-handler/mailto 2>/dev/null)" ]; then \
+				xdg-mime default $(DESKTOP_ID).desktop x-scheme-handler/mailto 2>/dev/null || true; \
+			fi; \
+		fi; \
+	fi
+
+set-default-mail:
+	@xdg-mime default $(DESKTOP_ID).desktop x-scheme-handler/mailto
+	@echo "Default mail handler set to $(DESKTOP_ID).desktop (x-scheme-handler/mailto)."
 
 install-systemd:
 	@echo "Installing systemd user service to $(SYSTEMD_USER_DIR)..."
@@ -102,6 +113,7 @@ install: install-bin install-shell install-icon install-desktop
 	@echo "Launch with 'dmail show' or the Dux Mail desktop entry."
 	@echo "Optional: 'make install-systemd' then 'systemctl --user enable --now dmail'."
 	@echo "Optional: 'make install-dms-plugin' for the Dux Shell / DankMaterialShell bar widget."
+	@echo "Optional: 'make set-default-mail' (or 'dmail default-mail set') to make Dux Mail your default mailto: app."
 
 uninstall-bin:
 	@rm -f $(INSTALL_DIR)/$(BINARY_NAME)
@@ -139,4 +151,5 @@ help:
 	@echo "  install            - Binary, shell files, icon, desktop entry"
 	@echo "  install-systemd    - Optional systemd user unit (autostarts with the session)"
 	@echo "  install-dms-plugin - Optional DankMaterialShell bar widget (unread count + triage popout)"
+	@echo "  set-default-mail   - Set Dux Mail as default mailto: handler"
 	@echo "  uninstall          - Remove everything"

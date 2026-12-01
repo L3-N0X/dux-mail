@@ -26,14 +26,18 @@ FloatingWindow {
     }
 
     property int currentTab: 0
+    property bool settingDefaultMail: false
+    property string defaultMailError: ""
     readonly property var s: DankMailService.settingsData
 
     function show() {
         currentTab = 0;
+        defaultMailError = "";
         DankMailService.refreshSettings();
         DankMailService.refreshAccounts();
         DankMailService.refreshStatus();
         DankMailService.refreshMCPStatus();
+        DankMailService.refreshDefaultMailStatus();
         visible = true;
     }
 
@@ -491,6 +495,95 @@ FloatingWindow {
                                 }, null)
                             }
                         }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: Theme.outlineLight
+                }
+
+                // ---- default mail app ---------------------------------
+                ColumnLayout {
+                    id: defaultMailCol
+                    Layout.fillWidth: true
+                    spacing: Theme.spacingXS
+
+                    readonly property var dm: DankMailService.defaultMailStatus
+                    readonly property bool isDefaultMail: !!(dm && dm.isDefault)
+                    readonly property string currentDefaultId: (dm && dm.desktopId) ? String(dm.desktopId).replace(/\.desktop$/, "") : ""
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.spacingS
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            text: I18n.tr("Default mail app", "settings section")
+                            font.pixelSize: Theme.fontSizeMedium
+                            font.weight: Font.DemiBold
+                            color: Theme.primary
+                        }
+
+                        Rectangle {
+                            visible: defaultMailCol.isDefaultMail
+                            width: defaultBadgeText.implicitWidth + Theme.spacingM
+                            height: 24
+                            radius: 12
+                            color: Theme.withAlpha(Theme.success, 0.16)
+
+                            StyledText {
+                                id: defaultBadgeText
+                                anchors.centerIn: parent
+                                text: I18n.tr("Default", "settings section")
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.weight: Font.Medium
+                                color: Theme.success
+                            }
+                        }
+
+                        DankButton {
+                            visible: !defaultMailCol.isDefaultMail
+                            enabled: !modal.settingDefaultMail
+                            busy: modal.settingDefaultMail
+                            text: I18n.tr("Set as default", "settings section")
+                            iconName: "mark_email_read"
+                            buttonHeight: 28
+                            horizontalPadding: Theme.spacingM
+                            backgroundColor: Theme.withAlpha(Theme.primary, 0.14)
+                            textColor: Theme.primary
+                            onClicked: {
+                                modal.defaultMailError = "";
+                                modal.settingDefaultMail = true;
+                                DankMailService.setDefaultMailApp(resp => {
+                                    modal.settingDefaultMail = false;
+                                    if (resp && resp.error)
+                                        modal.defaultMailError = resp.error;
+                                });
+                            }
+                        }
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceTextMedium
+                        wrapMode: Text.WordWrap
+                        text: defaultMailCol.isDefaultMail
+                            ? I18n.tr("Dux Mail is your default app for mailto: links.", "settings section")
+                            : defaultMailCol.currentDefaultId !== ""
+                                ? I18n.tr("Currently set to %1. Set Dux Mail as default to open mailto: links directly in the composer.", "settings section").arg(defaultMailCol.currentDefaultId)
+                                : I18n.tr("Not set yet. Set Dux Mail as default to open mailto: links directly in the composer.", "settings section")
+                    }
+
+                    StyledText {
+                        visible: modal.defaultMailError !== ""
+                        Layout.fillWidth: true
+                        text: modal.defaultMailError
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.error
+                        wrapMode: Text.WordWrap
                     }
                 }
 

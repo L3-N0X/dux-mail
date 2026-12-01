@@ -736,6 +736,16 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	srv.Register("system.status", func(ctx context.Context, _ map[string]any) (any, error) {
 		return server.BuildStatus(ctx, deps)
 	})
+	srv.Register("system.defaultMail", func(ctx context.Context, _ map[string]any) (any, error) {
+		qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return queryDefaultMail(qCtx)
+	})
+	srv.Register("system.setDefaultMail", func(ctx context.Context, _ map[string]any) (any, error) {
+		sCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return setDefaultMail(sCtx)
+	})
 	srv.Register("system.sync", func(ctx context.Context, p map[string]any) (any, error) {
 		engine := d.currentEngine()
 		if engine == nil {

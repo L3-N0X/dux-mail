@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,5 +138,81 @@ func TestUIComposeAndOpenURLMailtoPublishEvent(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for ui.openUrl mailto event")
+	}
+}
+
+func TestSystemDefaultMailIPC(t *testing.T) {
+	origExec := execXdgMime
+	t.Cleanup(func() { execXdgMime = origExec })
+
+	current := "dms-open.desktop"
+	var calls [][]string
+	execXdgMime = func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, append([]string(nil), args...))
+		if len(args) >= 2 && args[0] == "query" && args[1] == "default" {
+			return []byte(current + "\n"), nil
+		}
+		if len(args) >= 3 && args[0] == "default" && args[2] == "x-scheme-handler/mailto" {
+			current = args[1]
+			return nil, nil
+		}
+		return nil, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	sock := filepath.Join(t.TempDir(), "dmail.sock")
+	d := &daemon{bus: bus.New()}
+	srv := ipc.NewServer(sock, d.bus)
+	d.registerIPC(srv)
+	go func() { _ = srv.Serve(ctx) }()
+
+	var cli *ipc.Client
+	var err error
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cli, err = ipc.Dial(sock)
+		if err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("ipc.Dial: %v", err)
+	}
+	defer cli.Close()
+
+	raw, err := cli.Call("system.defaultMail", nil)
+	if err != nil {
+		t.Fatalf("system.defaultMail: %v", err)
+	}
+	var st defaultMailStatus
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatalf("unmarshal defaultMail: %v", err)
+	}
+	if st.DesktopID != "dms-open.desktop" || st.IsDefault {
+		t.Fatalf("unexpected initial defaultMailStatus: %+v", st)
+	}
+
+	rawSet, err := cli.Call("system.setDefaultMail", nil)
+	if err != nil {
+		t.Fatalf("system.setDefaultMail: %v", err)
+	}
+	var after defaultMailStatus
+	if err := json.Unmarshal(rawSet, &after); err != nil {
+		t.Fatalf("unmarshal setDefaultMail: %v", err)
+	}
+	if after.DesktopID != desktopEntryID || !after.IsDefault {
+		t.Fatalf("expected IsDefault=true with %s, got %+v", desktopEntryID, after)
+	}
+	foundSet := false
+	for _, c := range calls {
+		if strings.Join(c, " ") == "default org.arqueon.duxmail.desktop x-scheme-handler/mailto" {
+			foundSet = true
+		}
+	}
+	if !foundSet {
+		t.Fatalf("expected xdg-mime default call, got %v", calls)
 	}
 }

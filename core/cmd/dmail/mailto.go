@@ -1,10 +1,43 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"strings"
 )
+
+const desktopEntryID = "org.arqueon.duxmail.desktop"
+
+type defaultMailStatus struct {
+	DesktopID string `json:"desktopId"`
+	IsDefault bool   `json:"isDefault"`
+}
+
+var execXdgMime = func(ctx context.Context, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "xdg-mime", args...).CombinedOutput()
+}
+
+func queryDefaultMail(ctx context.Context) (defaultMailStatus, error) {
+	out, err := execXdgMime(ctx, "query", "default", "x-scheme-handler/mailto")
+	if err != nil {
+		return defaultMailStatus{}, fmt.Errorf("xdg-mime query: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	current := strings.TrimSpace(string(out))
+	return defaultMailStatus{
+		DesktopID: current,
+		IsDefault: strings.EqualFold(current, desktopEntryID),
+	}, nil
+}
+
+func setDefaultMail(ctx context.Context) (defaultMailStatus, error) {
+	out, err := execXdgMime(ctx, "default", desktopEntryID, "x-scheme-handler/mailto")
+	if err != nil {
+		return defaultMailStatus{}, fmt.Errorf("xdg-mime default: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return queryDefaultMail(ctx)
+}
 
 type mailtoIntent struct {
 	To      []string

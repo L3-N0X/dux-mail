@@ -159,6 +159,12 @@
     "Accounts": "Cuentas",
     "AI / MCP (Client 2)": "IA / MCP (Cliente 2)",
     "Desktop mail accounts (Gmail uses Client 1 OAuth). If you also connect AI agents (dmail mcp) to Gmail, configure the separate Client 2 afterwards in the AI / MCP tab.": "Cuentas de correo de escritorio (Gmail usa OAuth Cliente 1). Si también conectas agentes de IA (dmail mcp) a Gmail, configura el Cliente 2 aparte después en la pestaña IA / MCP.",
+    "Default mail app": "App de correo predeterminada",
+    "Default": "Predeterminada",
+    "Set as default": "Establecer como predeterminada",
+    "Dux Mail is your default app for mailto: links.": "Dux Mail es tu aplicación predeterminada para enlaces mailto:.",
+    "Currently set to %1. Set Dux Mail as default to open mailto: links directly in the composer.": "Actualmente está configurada en %1. Establece Dux Mail como predeterminada para abrir enlaces mailto: directamente en el redactor.",
+    "Not set yet. Set Dux Mail as default to open mailto: links directly in the composer.": "Aún no configurada. Establece Dux Mail como predeterminada para abrir enlaces mailto: directamente en el redactor.",
     "Manage labels": "Gestionar etiquetas"
   },
   "sync interval": {

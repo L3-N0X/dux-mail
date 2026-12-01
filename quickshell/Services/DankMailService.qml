@@ -41,6 +41,7 @@ Singleton {
     property string daemonCommit: ""
     property string daemonBuildTime: ""
     property var mcpStatus: null
+    property var defaultMailStatus: null
 
     property var accounts: []
     property var threads: []
@@ -301,6 +302,7 @@ Singleton {
                 root.daemonCommit = "";
                 root.daemonBuildTime = "";
                 root.mcpStatus = null;
+                root.defaultMailStatus = null;
                 root.pendingRequests = {};
                 if (root._archiveHistory) root._archiveHistory.reset("", false);
                 if (root._threadSearch)
@@ -481,6 +483,7 @@ Singleton {
         refreshSettings();
         refreshStatus();
         refreshMCPStatus();
+        refreshDefaultMailStatus();
     }
 
     function refreshDrafts(remote) {
@@ -566,6 +569,23 @@ Singleton {
             if (resp.error || !resp.result)
                 return;
             mcpStatus = resp.result;
+        });
+    }
+
+    function refreshDefaultMailStatus() {
+        sendRequest("system.defaultMail", null, resp => {
+            if (resp.error || !resp.result)
+                return;
+            defaultMailStatus = resp.result;
+        });
+    }
+
+    function setDefaultMailApp(callback) {
+        sendRequest("system.setDefaultMail", {}, resp => {
+            if (!resp.error && resp.result)
+                defaultMailStatus = resp.result;
+            if (callback)
+                callback(resp.error ? resp : resp.result);
         });
     }
 
