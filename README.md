@@ -73,6 +73,16 @@ Label tools (Gmail accounts): `list_labels` (every mode), `label_threads` (`draf
 
 All message bodies, snippets, and text attachment previews returned to agents are wrapped in `<untrusted_email_content>` / `<untrusted_attachment_content>` boundaries to mitigate indirect prompt injection.
 
+### Gmail MCP & Dual OAuth Clients
+
+To comply with Google's **Workspace AI Tools Addendum** (effective **February 1, 2027**), `dmail mcp` does **not** expose Gmail REST or IMAP mail as a DIY MCP wrapper. Instead, Gmail tools call Google's official `https://gmailmcp.googleapis.com` MCP server using a dedicated AI-agent OAuth client:
+
+*   **Using Dux Mail desktop + `dmail mcp`:** configure **both** Google OAuth Desktop clients — **Client 1** for human desktop mail (AI-agent checkbox **unchecked**, via the UI wizard or `dmail account setup google`) **and Client 2** for AI agents (**"Use this client for an AI-powered agent" checked**, via `dmail mcp auth setup` + `dmail mcp auth login`).
+*   **Using headless `dmail mcp --no-daemon` only (no desktop mail UI):** configure **Client 2** only (`dmail mcp --mode draft --gmail-endpoint v1self --no-daemon` for unattended servers).
+*   **Non-Google accounts (IMAP, Microsoft Graph):** continue working locally via `dmail mcp` without extra Google OAuth setup.
+
+Run `dmail mcp auth guide` or see [docs/gmail-mcp-setup.md](docs/gmail-mcp-setup.md) for the step-by-step walkthrough.
+
 ### Agent Configuration Examples
 
 **Claude Code (`~/.claude.json` or `claude mcp add`):**
@@ -184,7 +194,7 @@ make install-dms-plugin
 
 Public source and AUR builds intentionally ship **without** pre-embedded Google/Microsoft OAuth client credentials (Google treats `gmail.modify` as a restricted scope with per-project quota and verification rules). Each user sets up their own free Desktop OAuth client **once per machine** using the guided in-app wizard or CLI; Dux Mail saves that reusable client in your system keyring so every additional account connects in one click:
 
-*   **Gmail**: Open Dux Mail → Add account → Gmail → follow the guided 5-minute Google Cloud Desktop OAuth setup (or import an existing `client_secret_*.json` / run `dmail account setup google --client-json client_secret.json` + `dmail account add google`). Requests only `gmail.modify`, `gmail.send`, `contacts.readonly`, and `contacts.other.readonly`—never the unrestricted `mail.google.com` scope. See [docs/gmail-setup.md](docs/gmail-setup.md).
+*   **Gmail**: Uses two separate free Desktop OAuth clients when you use both surfaces: **Client 1 (human desktop mail)** leaves *"Use this client for an AI-powered agent"* unchecked — open Dux Mail → Add account → Gmail → follow the guided setup (or run `dmail account setup google --client-json client_secret.json` + `dmail account add google`), requesting only `gmail.modify`, `gmail.send`, `contacts.readonly`, and `contacts.other.readonly` (never `mail.google.com`). **Client 2 (`dmail mcp` AI agents)** requires a second Desktop client with *"Use this client for an AI-powered agent"* checked (`dmail mcp auth guide`, configured via `dmail mcp auth setup` + `dmail mcp auth login`). See [docs/gmail-setup.md](docs/gmail-setup.md) and [docs/gmail-mcp-setup.md](docs/gmail-mcp-setup.md).
 *   **Microsoft / Outlook 365**: Choose Add account → Outlook / Microsoft 365 → paste your public Desktop Application (client) ID once (or `dmail account setup microsoft --client-id <azure-client-uuid>` + `dmail account add microsoft`). Uses Microsoft Graph OAuth 2.0 PKCE (`Mail.ReadWrite`, `Mail.Send`, `User.Read`, `offline_access`) with no stored password or client secret.
 *   **Generic IMAP + SMTP**: Fastmail, iCloud, Yahoo, Proton Mail Bridge, or custom IMAP/SMTP servers (`dmail account add imap`), storing credentials in your system keyring.
 
@@ -194,6 +204,7 @@ Public source and AUR builds intentionally ship **without** pre-embedded Google/
 
 *   [Architecture & sync invariants](docs/architecture.md)
 *   [Gmail OAuth setup guide](docs/gmail-setup.md) & [quota pacing](docs/gmail-sync-limits.md)
+*   [Official Gmail MCP setup (dual OAuth client)](docs/gmail-mcp-setup.md)
 *   [Local FTS5 & remote search](docs/search.md)
 *   [Dux Shell / DMS bar companion guide](dms-plugin/README.md)
 

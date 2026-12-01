@@ -98,37 +98,60 @@ with a dedicated OAuth client marked for an AI-powered agent. Your Dux Mail
 desktop client keeps using its own human desktop OAuth client (including
 opening attachments directly with xdg-open).
 
+Do you need one or both Google OAuth clients?
+- Desktop mail + dmail mcp  -> Configure BOTH clients (2 separate Desktop apps):
+    Client 1 (human mail):   regular Desktop app ("Use this client for an
+                             AI-powered agent" UNCHECKED) via the UI wizard or
+                             ` + "`dmail account setup google`" + `
+    Client 2 (AI-agent MCP): Desktop app with "Use this client for an AI-powered
+                             agent" CHECKED via ` + "`dmail mcp auth setup`" + `
+- Desktop mail only         -> Client 1 only (see docs/gmail-setup.md)
+- Headless dmail mcp only   -> Client 2 only (--no-daemon; steps below)
+
+Both clients can share one Google Cloud project or live in separate projects.
+Keep Cloud Billing disabled to stay on Google's free Standard Tier (up to 5,000
+MCP requests/day per project and product starting April 1, 2027).
+
 1. Enable Google Cloud APIs in your project:
    - Gmail API (gmail.googleapis.com)
      https://console.cloud.google.com/apis/library/gmail.googleapis.com
    - Gmail MCP Service (gmailmcp.googleapis.com)
      https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com
 
-2. Create a SECOND Desktop OAuth client for AI agents:
+2. Set Consent Screen to External & In Production (avoids 7-day token expiry):
+   - Branding (https://console.cloud.google.com/auth/branding): fill app name,
+     support email, homepage URL, privacy policy URL, and authorized domain.
+     Leave App logo empty so Google verification is not required.
+   - Audience (https://console.cloud.google.com/auth/audience): set External
+     and click "Publish app" -> confirm (do NOT submit for verification). Note:
+     Google keeps "Publish app" disabled until those Branding URLs are saved.
+
+3. Configure Data Access scopes (https://console.cloud.google.com/auth/scopes):
+   - openid
+   - https://www.googleapis.com/auth/userinfo.email
+   - https://www.googleapis.com/auth/gmail.modify
+   - https://www.googleapis.com/auth/gmail.labels
+   - https://www.googleapis.com/auth/gmail.send   (optional if only using draft/v1self)
+
+4. Create the SECOND Desktop OAuth client for AI agents:
    - Open Google Auth Platform -> Clients:
      https://console.cloud.google.com/auth/clients
    - Create client -> Application type: Desktop app (e.g. "Dux Mail Agent MCP")
    - Check the option: "Use this client for an AI-powered agent"
-   - Download the client_secret_*.json file. (Do NOT reuse the desktop REST client ID.)
+   - Download the client_secret_*.json file. (Do NOT reuse Client 1's ID.)
 
-3. Configure Data Access scopes if restricting scopes explicitly:
-   - https://www.googleapis.com/auth/gmail.modify
-   - https://www.googleapis.com/auth/gmail.send   (optional if only using draft/v1self)
-   - https://www.googleapis.com/auth/gmail.labels
-   - openid and https://www.googleapis.com/auth/userinfo.email
-
-4. Save the agent OAuth client in Dux Mail:
+5. Save Client 2 (the AI-agent client) in Dux Mail:
    dmail mcp auth setup --client-json ~/Downloads/agent_client_secret.json
 
-5. Authorize each Gmail account for AI-agent MCP access:
+6. Authorize each Gmail account for AI-agent MCP access:
    dmail mcp auth login
    (On headless hosts / SSH such as sinope, pass --no-browser.)
 
-6. Verify live connectivity:
+7. Verify live connectivity:
    dmail mcp auth status
    dmail mcp auth test
 
-7. Headless / Hermes configuration (/mcp/v1self without interactive prompts):
+8. Headless / Hermes configuration (/mcp/v1self without interactive prompts):
    dmail mcp --mode draft --gmail-endpoint v1self --no-daemon
 `
 }

@@ -63,18 +63,18 @@ func GmailSetupSteps() []SetupStep {
 			URLLabel:    "Open Audience page",
 		},
 		{
-			Title:       "Create an OAuth client",
-			Description: "On the Clients page click \"Create client\" (in older consoles: Credentials → Create credentials → OAuth client ID), choose \"Desktop app\", and create it. Copy the Client ID and Client Secret for the next step.",
+			Title:       "Create an OAuth client (desktop mail)",
+			Description: "On the Clients page click \"Create client\" (in older consoles: Credentials → Create credentials → OAuth client ID), choose \"Desktop app\", and create it. Leave \"Use this client for an AI-powered agent\" UNCHECKED for this human desktop mail client, then copy or download the JSON for the next step.",
 			URL:         "https://console.cloud.google.com/auth/clients",
 			URLLabel:    "Open Clients page",
-			Note:        "Application type must be \"Desktop app\" — NOT a service account, API key, or web application. The downloaded JSON contains the client ID and desktop-client secret used by the loopback OAuth flow.",
+			Note:        "Application type must be \"Desktop app\" — NOT a service account, API key, or web application. Using dmail mcp with AI agents on Gmail? You must configure BOTH: keep this regular Desktop client for reading/triaging mail, then create a second Desktop client with \"Use this client for an AI-powered agent\" checked and run \"dmail mcp auth setup\" (see \"dmail mcp auth guide\").",
 		},
 		{
 			Title:       "Publish the app (skip the 7-day token expiry)",
 			Description: "On the Audience page click \"Publish app\" and confirm. Google expires the tokens of testing-mode apps every 7 days, which would make Dux Mail ask you to re-authenticate weekly. Do NOT submit for verification — for personal use it isn't needed.",
 			URL:         "https://console.cloud.google.com/auth/audience",
 			URLLabel:    "Open Audience page",
-			Note:        "After publishing, the Google consent screen shows \"Google hasn't verified this app\" — click Advanced, then \"Go to Dux Mail (unsafe)\" and continue. That warning is expected for a personal unverified app and only appears during consent.",
+			Note:        "If \"Publish app\" is disabled, complete Branding first (app name, support email, homepage URL, privacy policy URL, authorized domain — leave App logo empty), Save, then publish here. After publishing, the Google consent screen shows \"Google hasn't verified this app\" — click Advanced, then \"Go to Dux Mail (unsafe)\" and continue.",
 		},
 	}
 }
