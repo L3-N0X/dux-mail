@@ -2,7 +2,7 @@
 pkgname=dms-shell-plugin-dux-mail
 pkgver=0.6.4
 pkgrel=1
-pkgdesc="Dux Mail Unread companion for Dux Shell / DankMaterialShell (unread counts and mail triage)"
+pkgdesc="Dux Shell bar companion for the Dux Mail desktop app (unread counter, account filter, and Inbox/Starred/Drafts triage)"
 arch=('any')
 url="https://github.com/arqueon/dux-mail"
 license=('GPL-3.0-or-later')

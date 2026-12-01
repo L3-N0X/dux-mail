@@ -2,7 +2,7 @@
 pkgname=dux-mail
 pkgver=0.6.4
 pkgrel=1
-pkgdesc="Mail notifier, triage controller, and MCP server for Linux — Go daemon + Quickshell UI (Dux Shell aesthetic)"
+pkgdesc="Multi-account Linux mail app (Gmail, Graph, IMAP/SMTP) with Go daemon, Quickshell UI, rich composer, and native MCP server"
 arch=('x86_64' 'aarch64')
 url="https://github.com/arqueon/dux-mail"
 license=('GPL-3.0-or-later')

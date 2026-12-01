@@ -2,6 +2,23 @@
 
 All notable changes to **Dux Mail** (`dux-mail`, formerly **DankMail** — `dmail` daemon, `dmail mcp` server, Quickshell UI, and the `dankmailUnread` / **Dux Mail Unread** Dux Shell companion) are documented in this file.
 
+## [0.7.0] - 2026-11-30
+
+### Added — Official Google Workspace Gmail MCP Gateway (Phase 2)
+- **Compliance-first Gmail MCP routing:** Routed Gmail accounts in `dmail mcp` through Google's official Workspace Gmail MCP gateway (`gmailmcp.googleapis.com/mcp/v1` and `/mcp/v1self`) instead of wrapping REST API or IMAP responses for LLMs. Non-Gmail providers (Microsoft Graph, IMAP/SMTP) continue using the `dmail` daemon IPC bridge.
+- **Dual OAuth client separation:** Separated interactive desktop mail sync OAuth (`gmail.modify`) from dedicated AI-agent OAuth (`dmail mcp auth setup|login|status|test|logout`) storing `agent-client-secret-dankmail.json` and per-account `mcp-agent-tokens.json` (with keyring + `0600` file fallback for headless/SSH execution).
+- **MCP `2026-07-28` / SEP-2243 protocol & HITL safety:** Implemented MCP streamable HTTP (`Accept: application/json, text/event-stream`), `MCP-Protocol-Version: 2026-07-28`, `inputRequiredResult` elicitation handling with explicit `confirm_gmail_action` fallback for Google Workspace human-in-the-loop operations, stateless MRTR metadata propagation, and omitted-page-aware pagination.
+- **Standalone agent execution (`--no-daemon`):** Enabled Gmail-only MCP sessions (e.g., remote agent servers like Hermes without a desktop daemon or SQLite cache) via `dmail mcp --mode draft --gmail-endpoint v1self --no-daemon`.
+- **Dual OAuth setup documentation:** Updated `README.md`, `docs/gmail-setup.md`, and `docs/gmail-mcp-setup.md` with step-by-step instructions explaining both OAuth clients (`Desktop Mail` vs `dmail mcp`).
+
+### Improved — Performance, Quota & Resilience (Phase 1)
+- **SQLite & denormalized search/query optimizations:** Added schema indexes and denormalized thread fields (`core/repo/denorm.go`), optimized thread queries (`core/repo/threads_queries.go`), and moved non-blocking search filtering forward (`core/repo/search.go`, Quickshell `ThreadSearch.js`).
+- **Orphaned pending-op recovery & Gmail batching:** Automatically recovers orphaned `pending_ops` left `inflight` across daemon restarts (`core/internal/sync/executor.go`), adds Gmail quota/usage tracking (`core/internal/provider/gmail/usage.go`) and `batchModify` support, and optimizes archive-history lookups (`core/cmd/dmail/archived.go`).
+- **IPC & MCP transport efficiency:** Reduced IPC round-trip overhead and tightened server-side tool execution paths (`core/internal/ipc/client.go`, `core/internal/mcp/`).
+
+### Changed — Dux Shell Plugin & Packaging Metadata
+- Updated `dms-plugin/plugin.json` (`0.7.0`), `dms-plugin/README.md`, and `packaging/aur/*/PKGBUILD` descriptions to reflect Dux Mail as a complete multi-account Linux mail application (Go daemon, Quickshell UI, labels, rich Markdown/HTML composer, and native MCP server) paired with the `dankmailUnread` Dux Shell bar companion.
+
 ## [0.6.4] - 2026-11-24
 
 ### Changed

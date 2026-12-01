@@ -1,13 +1,9 @@
 # Dux Mail for Dux Shell (DankMaterialShell)
 
 This directory contains the **Dux Shell / DankMaterialShell bar companion for
-[Dux Mail](https://github.com/arqueon/dux-mail)** (formerly `dankmail`). The Dux Mail desktop application and `dmail` daemon are installed separately (e.g., from the `dux-mail` package), while this plugin (`dankmailUnread` / **Dux Mail Unread**) provides the bar badge and triage popout powered by the same `dmail` daemon; it is not a standalone mail client or a second implementation.
+[Dux Mail](https://github.com/arqueon/dux-mail)** (formerly `dankmail`). **Dux Mail** is a complete multi-account Linux mail application (supporting Gmail, Microsoft Graph, and IMAP/SMTP) with a native Go background daemon, a Quickshell desktop interface (labels, snooze, search, attachments, and a rich Markdown/HTML composer), a full CLI, and a built-in `dmail mcp` server supporting Google's official Workspace Gmail MCP gateway (`gmailmcp.googleapis.com`).
 
-The plugin adds Dux Mail to the bar with live unread status, compact filterable
-per-account dots with unread tooltips, a popout with up to 20 recent Inbox, Starred, or Drafts entries, triage actions, compose and sync
-controls, do-not-disturb status, and a shortcut into Dux Mail's quick
-reply and rich Markdown/HTML draft-editing flows. Mail access, synchronization, account state, MCP agent tools, and mutations remain
-owned by the `dmail` daemon.
+While the Dux Mail desktop app and `dmail` daemon are installed separately (for example, via the `dux-mail` package), this plugin (`dankmailUnread` / **Dux Mail Unread**) brings Dux Mail into your Dux Shell panel with live unread counts, compact filterable per-account dots with unread tooltips, an Inbox/Starred/Drafts triage popout (up to 20 recent entries), triage actions, compose and sync controls, do-not-disturb status, and quick shortcuts into Dux Mail's quick reply and rich draft editor. Mail sync, storage, account state, MCP agent tools, and mutations remain owned by the `dmail` daemon.
 
 ## Requirements
 
