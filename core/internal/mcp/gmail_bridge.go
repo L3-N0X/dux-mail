@@ -423,8 +423,9 @@ func (s *Server) listThreadsFederated(ctx context.Context, args map[string]any) 
 			item map[string]any
 			at   time.Time
 		}
-		pageTokens  = map[string]string{}
-		omittedByAc = map[string]gmailmcp.OmittedContentSummary{}
+		pageTokens        = map[string]string{}
+		omittedByAc       = map[string]gmailmcp.OmittedContentSummary{}
+		approvalsRequired []map[string]any
 	)
 
 	// 1. Fetch from Gmail MCP accounts in parallel.
@@ -435,12 +436,6 @@ func (s *Server) listThreadsFederated(ctx context.Context, args map[string]any) 
 			items, times, nextTok, omit, ferr := s.fetchGmailThreads(ctx, acct, view, labelArg, query, limit, pageToken)
 			mu.Lock()
 			defer mu.Unlock()
-			if ferr != nil {
-				if firstErr == nil {
-					firstErr = ferr
-				}
-				return
-			}
 			for i := range items {
 				allRows = append(allRows, struct {
 					item map[string]any
@@ -452,6 +447,19 @@ func (s *Server) listThreadsFederated(ctx context.Context, args map[string]any) 
 			}
 			if omit != nil && len(omit.OmittedReasonCounts) > 0 {
 				omittedByAc[acct.Email] = *omit
+			}
+			if ferr != nil {
+				var ireq *gmailmcp.InputRequiredError
+				if errors.As(ferr, &ireq) {
+					approvalsRequired = append(approvalsRequired, s.registerPendingGmailApproval(
+						oauth.AgentAccount{AccountID: ireq.AccountID, Email: ireq.AccountEmail, Endpoint: ireq.Endpoint},
+						ireq.Endpoint,
+						ireq,
+						gmailResumeFormatOpts{},
+					))
+				} else if firstErr == nil {
+					firstErr = ferr
+				}
 			}
 		}(ga)
 	}
@@ -480,7 +488,7 @@ func (s *Server) listThreadsFederated(ctx context.Context, args map[string]any) 
 	}
 	wg.Wait()
 
-	if firstErr != nil && len(allRows) == 0 {
+	if firstErr != nil && len(allRows) == 0 && len(approvalsRequired) == 0 {
 		return nil, firstErr
 	}
 
@@ -514,6 +522,12 @@ func (s *Server) listThreadsFederated(ctx context.Context, args map[string]any) 
 	}
 	if len(omittedByAc) > 0 {
 		out["omittedContent"] = omittedByAc
+	}
+	if len(approvalsRequired) > 0 {
+		out["approvalsRequired"] = approvalsRequired
+		if len(items) == 0 {
+			out["status"] = "approval_required"
+		}
 	}
 	if warns := part.complianceWarnings(); len(warns) > 0 {
 		out["complianceWarnings"] = warns
@@ -557,8 +571,9 @@ func (s *Server) searchMailFederated(ctx context.Context, args map[string]any) (
 			item map[string]any
 			at   time.Time
 		}
-		pageTokens  = map[string]string{}
-		omittedByAc = map[string]gmailmcp.OmittedContentSummary{}
+		pageTokens        = map[string]string{}
+		omittedByAc       = map[string]gmailmcp.OmittedContentSummary{}
+		approvalsRequired []map[string]any
 	)
 
 	for _, ga := range part.gmailMCP {
@@ -568,12 +583,6 @@ func (s *Server) searchMailFederated(ctx context.Context, args map[string]any) (
 			items, times, nextTok, omit, ferr := s.fetchGmailThreads(ctx, acct, "all", labelArg, query, limit, pageToken)
 			mu.Lock()
 			defer mu.Unlock()
-			if ferr != nil {
-				if firstErr == nil {
-					firstErr = ferr
-				}
-				return
-			}
 			for i := range items {
 				allRows = append(allRows, struct {
 					item map[string]any
@@ -585,6 +594,19 @@ func (s *Server) searchMailFederated(ctx context.Context, args map[string]any) (
 			}
 			if omit != nil && len(omit.OmittedReasonCounts) > 0 {
 				omittedByAc[acct.Email] = *omit
+			}
+			if ferr != nil {
+				var ireq *gmailmcp.InputRequiredError
+				if errors.As(ferr, &ireq) {
+					approvalsRequired = append(approvalsRequired, s.registerPendingGmailApproval(
+						oauth.AgentAccount{AccountID: ireq.AccountID, Email: ireq.AccountEmail, Endpoint: ireq.Endpoint},
+						ireq.Endpoint,
+						ireq,
+						gmailResumeFormatOpts{},
+					))
+				} else if firstErr == nil {
+					firstErr = ferr
+				}
 			}
 		}(ga)
 	}
@@ -626,7 +648,7 @@ func (s *Server) searchMailFederated(ctx context.Context, args map[string]any) (
 	}
 	wg.Wait()
 
-	if firstErr != nil && len(allRows) == 0 {
+	if firstErr != nil && len(allRows) == 0 && len(approvalsRequired) == 0 {
 		return nil, firstErr
 	}
 
@@ -657,10 +679,56 @@ func (s *Server) searchMailFederated(ctx context.Context, args map[string]any) (
 	if len(omittedByAc) > 0 {
 		out["omittedContent"] = omittedByAc
 	}
+	if len(approvalsRequired) > 0 {
+		out["approvalsRequired"] = approvalsRequired
+		if len(items) == 0 {
+			out["status"] = "approval_required"
+		}
+	}
 	if warns := part.complianceWarnings(); len(warns) > 0 {
 		out["complianceWarnings"] = warns
 	}
+	if firstErr != nil {
+		out["partialError"] = firstErr.Error()
+	}
 	return out, nil
+}
+
+func mergeOmittedContent(dst, src *gmailmcp.OmittedContentSummary) *gmailmcp.OmittedContentSummary {
+	if src == nil || len(src.OmittedReasonCounts) == 0 {
+		return dst
+	}
+	counts := map[string]int{}
+	if dst != nil {
+		for _, rc := range dst.OmittedReasonCounts {
+			if rc.Reason != "" && rc.OmittedCount > 0 {
+				counts[rc.Reason] += rc.OmittedCount
+			}
+		}
+	}
+	for _, rc := range src.OmittedReasonCounts {
+		if rc.Reason != "" && rc.OmittedCount > 0 {
+			counts[rc.Reason] += rc.OmittedCount
+		}
+	}
+	if len(counts) == 0 {
+		return dst
+	}
+	reasons := make([]string, 0, len(counts))
+	for r := range counts {
+		reasons = append(reasons, r)
+	}
+	sort.Strings(reasons)
+	out := &gmailmcp.OmittedContentSummary{
+		OmittedReasonCounts: make([]gmailmcp.OmittedReasonCount, 0, len(reasons)),
+	}
+	for _, r := range reasons {
+		out.OmittedReasonCounts = append(out.OmittedReasonCounts, gmailmcp.OmittedReasonCount{
+			Reason:       r,
+			OmittedCount: counts[r],
+		})
+	}
+	return out
 }
 
 func (s *Server) fetchGmailThreads(
@@ -670,7 +738,7 @@ func (s *Server) fetchGmailThreads(
 	limit int,
 	pageToken string,
 ) ([]map[string]any, []time.Time, string, *gmailmcp.OmittedContentSummary, error) {
-	cli, agentAcct, _, err := s.gmailClient(ctx, acct.Email)
+	cli, agentAcct, resolvedEP, err := s.gmailClient(ctx, acct.Email)
 	if err != nil {
 		return nil, nil, "", nil, err
 	}
@@ -706,25 +774,59 @@ func (s *Server) fetchGmailThreads(
 	var (
 		collected []gmailmcp.Thread
 		nextTok   = pageToken
-		lastOmit  *gmailmcp.OmittedContentSummary
-		maxPages  = (limit + 49) / 50
+		aggOmit   *gmailmcp.OmittedContentSummary
+		maxPages  = min(8, max(4, (limit+49)/50+3))
+		retErr    error
 	)
 	for page := 0; page < maxPages && len(collected) < limit; page++ {
 		pageSize := min(50, limit-len(collected))
-		resp, err := cli.SearchThreads(ctx, gmailmcp.SearchThreadsParams{
+		prevTok := nextTok
+		resp, serr := cli.SearchThreads(ctx, gmailmcp.SearchThreadsParams{
 			Query:        gQuery,
 			PageSize:     pageSize,
 			PageToken:    nextTok,
 			View:         "THREAD_VIEW_MINIMAL",
 			IncludeTrash: includeTrash,
 		})
-		if err != nil {
-			return nil, nil, "", nil, err
+		if serr != nil {
+			var ireq *gmailmcp.InputRequiredError
+			if errors.As(serr, &ireq) {
+				ireq.AccountID = agentAcct.AccountID
+				ireq.AccountEmail = agentAcct.Email
+				ireq.Endpoint = resolvedEP
+				if s.clientElicitation.Load() {
+					rawRes, denied, rerr := s.resumeInteractiveRaw(ctx, cli, agentAcct, resolvedEP, ireq)
+					if rerr != nil {
+						retErr = rerr
+						break
+					}
+					if denied {
+						break
+					}
+					var resumed gmailmcp.SearchThreadsResponse
+					if derr := gmailmcp.DecodeResult(rawRes, &resumed); derr != nil {
+						retErr = derr
+						break
+					}
+					resp = resumed
+					serr = nil
+				} else {
+					retErr = ireq
+					break
+				}
+			} else {
+				retErr = serr
+				break
+			}
 		}
 		collected = append(collected, resp.Threads...)
-		lastOmit = resp.OmittedContent
+		aggOmit = mergeOmittedContent(aggOmit, resp.OmittedContent)
 		nextTok = resp.NextPageToken
-		if nextTok == "" || len(resp.Threads) == 0 || len(resp.Threads) < pageSize {
+		hasOmitted := resp.OmittedContent != nil && len(resp.OmittedContent.OmittedReasonCounts) > 0
+		if nextTok == "" || nextTok == prevTok {
+			break
+		}
+		if len(resp.Threads) > 0 && len(resp.Threads) < pageSize && !hasOmitted {
 			break
 		}
 	}
@@ -737,7 +839,7 @@ func (s *Server) fetchGmailThreads(
 		items = append(items, item)
 		times = append(times, tm)
 	}
-	return items, times, nextTok, lastOmit, nil
+	return items, times, nextTok, aggOmit, retErr
 }
 
 func mapGmailThreadSummary(th gmailmcp.Thread, accountID, accountEmail string, labelNamesByID map[string]string) (map[string]any, time.Time) {
@@ -1074,14 +1176,26 @@ func (s *Server) formatThreadRefDetail(ctx context.Context, ref threadRef, acctH
 	if err != nil {
 		return nil, err
 	}
-	cli, agentAcct, _, err := s.gmailClient(ctx, email)
+	cli, agentAcct, resolvedEP, err := s.gmailClient(ctx, email)
 	if err != nil {
 		return nil, err
 	}
 	th, err := cli.GetThread(ctx, ref.providerID, "PLAIN_TEXT")
 	if err != nil {
+		var ireq *gmailmcp.InputRequiredError
+		if errors.As(err, &ireq) {
+			return s.handleGmailInputRequired(ctx, cli, agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{
+				MaxBodyChars: maxChars,
+				OnlyLatest:   onlyLatest,
+				LatestCount:  latestCount,
+			})
+		}
 		return nil, err
 	}
+	return s.formatGmailThreadDetail(agentAcct, th, maxChars, onlyLatest, latestCount), nil
+}
+
+func (s *Server) formatGmailThreadDetail(agentAcct oauth.AgentAccount, th gmailmcp.Thread, maxChars int, onlyLatest bool, latestCount int) map[string]any {
 	s.rememberThreadAccount(th.ID, agentAcct.Email)
 
 	msgs := th.Messages
@@ -1199,7 +1313,7 @@ func (s *Server) formatThreadRefDetail(ctx context.Context, ref threadRef, acctH
 	if th.ViewURL != "" {
 		out["viewUrl"] = th.ViewURL
 	}
-	return out, nil
+	return out
 }
 
 // --- Contacts ---------------------------------------------------------
@@ -1268,11 +1382,12 @@ func (s *Server) searchContactsFederated(ctx context.Context, args map[string]an
 		mu.Unlock()
 	}
 
+	var approvalsRequired []map[string]any
 	for _, ga := range part.gmailMCP {
 		wg.Add(1)
 		go func(acct models.AccountView) {
 			defer wg.Done()
-			cli, _, _, cerr := s.gmailClient(ctx, acct.Email)
+			cli, agentAcct, resolvedEP, cerr := s.gmailClient(ctx, acct.Email)
 			if cerr != nil {
 				return
 			}
@@ -1282,7 +1397,28 @@ func (s *Server) searchContactsFederated(ctx context.Context, args map[string]an
 				View:     "THREAD_VIEW_METADATA_ONLY",
 			})
 			if serr != nil {
-				return
+				var ireq *gmailmcp.InputRequiredError
+				if errors.As(serr, &ireq) {
+					ireq.AccountID = agentAcct.AccountID
+					ireq.AccountEmail = agentAcct.Email
+					ireq.Endpoint = resolvedEP
+					if s.clientElicitation.Load() {
+						rawRes, denied, rerr := s.resumeInteractiveRaw(ctx, cli, agentAcct, resolvedEP, ireq)
+						if rerr != nil || denied {
+							return
+						}
+						if derr := gmailmcp.DecodeResult(rawRes, &res); derr != nil {
+							return
+						}
+					} else {
+						mu.Lock()
+						approvalsRequired = append(approvalsRequired, s.registerPendingGmailApproval(agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{}))
+						mu.Unlock()
+						return
+					}
+				} else {
+					return
+				}
 			}
 			for _, th := range res.Threads {
 				for _, m := range th.Messages {
@@ -1336,6 +1472,9 @@ func (s *Server) searchContactsFederated(ctx context.Context, args map[string]an
 		"count":    len(contacts),
 		"contacts": contacts,
 	}
+	if len(approvalsRequired) > 0 {
+		out["approvalsRequired"] = approvalsRequired
+	}
 	if warns := part.complianceWarnings(); len(warns) > 0 {
 		out["complianceWarnings"] = warns
 	}
@@ -1343,6 +1482,31 @@ func (s *Server) searchContactsFederated(ctx context.Context, args map[string]an
 }
 
 // --- Drafts -----------------------------------------------------------
+
+func formatGmailDraftItem(agentAcct oauth.AgentAccount, d gmailmcp.Draft, includeEmptyHTML bool) map[string]any {
+	item := map[string]any{
+		"id":                gmailmcp.FormatScopedID(agentAcct.Email, d.ID),
+		"accountId":         agentAcct.AccountID,
+		"accountEmail":      agentAcct.Email,
+		"providerDraftId":   d.ID,
+		"providerMessageId": d.MessageID,
+		"providerThreadId":  d.ThreadID,
+		"to":                nonNilStrings(d.ToRecipients),
+		"cc":                nonNilStrings(d.CcRecipients),
+		"bcc":               nonNilStrings(d.BccRecipients),
+		"subject":           d.Subject,
+		"body":              d.PlaintextBody,
+		"snippet":           d.Snippet,
+		"updatedAt":         gmailmcp.ParseMessageTime(d.Date, ""),
+	}
+	if includeEmptyHTML || d.HTMLBody != "" {
+		item["htmlBody"] = d.HTMLBody
+	}
+	if includeEmptyHTML || d.ViewURL != "" {
+		item["viewUrl"] = d.ViewURL
+	}
+	return item
+}
 
 func (s *Server) listDraftsFederated(ctx context.Context, args map[string]any) (any, error) {
 	acctArg := strArg(args, "account")
@@ -1375,17 +1539,18 @@ func (s *Server) listDraftsFederated(ctx context.Context, args map[string]any) (
 	}
 
 	var (
-		mu       sync.Mutex
-		wg       sync.WaitGroup
-		firstErr error
-		all      []map[string]any
+		mu                sync.Mutex
+		wg                sync.WaitGroup
+		firstErr          error
+		all               = []map[string]any{}
+		approvalsRequired []map[string]any
 	)
 
 	for _, ga := range part.gmailMCP {
 		wg.Add(1)
 		go func(acct models.AccountView) {
 			defer wg.Done()
-			cli, agentAcct, _, cerr := s.gmailClient(ctx, acct.Email)
+			cli, agentAcct, resolvedEP, cerr := s.gmailClient(ctx, acct.Email)
 			if cerr != nil {
 				mu.Lock()
 				if firstErr == nil {
@@ -1396,37 +1561,50 @@ func (s *Server) listDraftsFederated(ctx context.Context, args map[string]any) (
 			}
 			resp, lerr := cli.ListDrafts(ctx, query, 50, "", "DRAFT_VIEW_FULL")
 			if lerr != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = lerr
+				var ireq *gmailmcp.InputRequiredError
+				if errors.As(lerr, &ireq) {
+					ireq.AccountID = agentAcct.AccountID
+					ireq.AccountEmail = agentAcct.Email
+					ireq.Endpoint = resolvedEP
+					if s.clientElicitation.Load() {
+						rawRes, denied, rerr := s.resumeInteractiveRaw(ctx, cli, agentAcct, resolvedEP, ireq)
+						if rerr != nil {
+							mu.Lock()
+							if firstErr == nil {
+								firstErr = rerr
+							}
+							mu.Unlock()
+							return
+						}
+						if denied {
+							return
+						}
+						if derr := gmailmcp.DecodeResult(rawRes, &resp); derr != nil {
+							mu.Lock()
+							if firstErr == nil {
+								firstErr = derr
+							}
+							mu.Unlock()
+							return
+						}
+					} else {
+						mu.Lock()
+						approvalsRequired = append(approvalsRequired, s.registerPendingGmailApproval(agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{}))
+						mu.Unlock()
+						return
+					}
+				} else {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = lerr
+					}
+					mu.Unlock()
+					return
 				}
-				mu.Unlock()
-				return
 			}
 			mu.Lock()
 			for _, d := range resp.Drafts {
-				item := map[string]any{
-					"id":                gmailmcp.FormatScopedID(agentAcct.Email, d.ID),
-					"accountId":         agentAcct.AccountID,
-					"accountEmail":      agentAcct.Email,
-					"providerDraftId":   d.ID,
-					"providerMessageId": d.MessageID,
-					"providerThreadId":  d.ThreadID,
-					"to":                nonNilStrings(d.ToRecipients),
-					"cc":                nonNilStrings(d.CcRecipients),
-					"bcc":               nonNilStrings(d.BccRecipients),
-					"subject":           d.Subject,
-					"body":              d.PlaintextBody,
-					"snippet":           d.Snippet,
-					"updatedAt":         gmailmcp.ParseMessageTime(d.Date, ""),
-				}
-				if d.HTMLBody != "" {
-					item["htmlBody"] = d.HTMLBody
-				}
-				if d.ViewURL != "" {
-					item["viewUrl"] = d.ViewURL
-				}
-				all = append(all, item)
+				all = append(all, formatGmailDraftItem(agentAcct, d, false))
 			}
 			mu.Unlock()
 		}(ga)
@@ -1455,12 +1633,21 @@ func (s *Server) listDraftsFederated(ctx context.Context, args map[string]any) (
 	}
 	wg.Wait()
 
-	if firstErr != nil && len(all) == 0 {
+	if firstErr != nil && len(all) == 0 && len(approvalsRequired) == 0 {
 		return nil, firstErr
 	}
 	out := map[string]any{"count": len(all), "drafts": all}
+	if len(approvalsRequired) > 0 {
+		out["approvalsRequired"] = approvalsRequired
+		if len(all) == 0 {
+			out["status"] = "approval_required"
+		}
+	}
 	if warns := part.complianceWarnings(); len(warns) > 0 {
 		out["complianceWarnings"] = warns
+	}
+	if firstErr != nil {
+		out["partialError"] = firstErr.Error()
 	}
 	return out, nil
 }
@@ -1641,7 +1828,7 @@ func (s *Server) saveDraftFederated(ctx context.Context, args map[string]any) (a
 }
 
 func (s *Server) gmailCreateDraft(ctx context.Context, acct models.AccountView, ref *threadRef, args map[string]any) (any, error) {
-	cli, agentAcct, _, err := s.gmailClient(ctx, acct.Email)
+	cli, agentAcct, resolvedEP, err := s.gmailClient(ctx, acct.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -1655,7 +1842,12 @@ func (s *Server) gmailCreateDraft(ctx context.Context, acct models.AccountView, 
 	if ref != nil && ref.providerID != "" {
 		th, err := cli.GetThread(ctx, ref.providerID, "MINIMAL")
 		if err != nil {
-			return nil, err
+			if paused, handled, herr := s.handleGmailPreStepError(ctx, cli, agentAcct, resolvedEP, err, &th); handled {
+				if herr != nil {
+					return nil, herr
+				}
+				return paused, nil
+			}
 		}
 		if len(th.Messages) > 0 {
 			last := th.Messages[len(th.Messages)-1]
@@ -1704,29 +1896,17 @@ func (s *Server) gmailCreateDraft(ctx context.Context, acct models.AccountView, 
 		Attachments:      atts,
 	})
 	if err != nil {
+		var ireq *gmailmcp.InputRequiredError
+		if errors.As(err, &ireq) {
+			return s.handleGmailInputRequired(ctx, cli, agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{})
+		}
 		return nil, err
 	}
-	return map[string]any{
-		"id":                gmailmcp.FormatScopedID(agentAcct.Email, d.ID),
-		"accountId":         agentAcct.AccountID,
-		"accountEmail":      agentAcct.Email,
-		"providerDraftId":   d.ID,
-		"providerMessageId": d.MessageID,
-		"providerThreadId":  d.ThreadID,
-		"to":                nonNilStrings(d.ToRecipients),
-		"cc":                nonNilStrings(d.CcRecipients),
-		"bcc":               nonNilStrings(d.BccRecipients),
-		"subject":           d.Subject,
-		"body":              d.PlaintextBody,
-		"htmlBody":          d.HTMLBody,
-		"snippet":           d.Snippet,
-		"updatedAt":         gmailmcp.ParseMessageTime(d.Date, ""),
-		"viewUrl":           d.ViewURL,
-	}, nil
+	return formatGmailDraftItem(agentAcct, d, true), nil
 }
 
 func (s *Server) gmailUpdateDraft(ctx context.Context, acct models.AccountView, providerDraftID string, args map[string]any) (any, error) {
-	cli, agentAcct, _, err := s.gmailClient(ctx, acct.Email)
+	cli, agentAcct, resolvedEP, err := s.gmailClient(ctx, acct.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -1749,25 +1929,13 @@ func (s *Server) gmailUpdateDraft(ctx context.Context, acct models.AccountView, 
 		Attachments: atts,
 	})
 	if err != nil {
+		var ireq *gmailmcp.InputRequiredError
+		if errors.As(err, &ireq) {
+			return s.handleGmailInputRequired(ctx, cli, agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{})
+		}
 		return nil, err
 	}
-	return map[string]any{
-		"id":                gmailmcp.FormatScopedID(agentAcct.Email, d.ID),
-		"accountId":         agentAcct.AccountID,
-		"accountEmail":      agentAcct.Email,
-		"providerDraftId":   d.ID,
-		"providerMessageId": d.MessageID,
-		"providerThreadId":  d.ThreadID,
-		"to":                nonNilStrings(d.ToRecipients),
-		"cc":                nonNilStrings(d.CcRecipients),
-		"bcc":               nonNilStrings(d.BccRecipients),
-		"subject":           d.Subject,
-		"body":              d.PlaintextBody,
-		"htmlBody":          d.HTMLBody,
-		"snippet":           d.Snippet,
-		"updatedAt":         gmailmcp.ParseMessageTime(d.Date, ""),
-		"viewUrl":           d.ViewURL,
-	}, nil
+	return formatGmailDraftItem(agentAcct, d, true), nil
 }
 
 func (s *Server) deleteDraftFederated(ctx context.Context, args map[string]any) (any, error) {
@@ -1861,12 +2029,17 @@ func (s *Server) triageThreadsFederated(ctx context.Context, action string, args
 		}
 	}
 
+	var (
+		gmailApprovals []map[string]any
+		gmailDenied    int
+		gmailApplied   int
+		firstErr       error
+	)
 	if len(gmailTargets) > 0 {
 		sem := make(chan struct{}, 3)
 		var (
-			wg       sync.WaitGroup
-			mu       sync.Mutex
-			firstErr error
+			wg sync.WaitGroup
+			mu sync.Mutex
 		)
 		for _, tgt := range gmailTargets {
 			wg.Add(1)
@@ -1874,26 +2047,64 @@ func (s *Server) triageThreadsFederated(ctx context.Context, action string, args
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				if err := s.executeGmailTriage(ctx, action, t); err != nil {
-					mu.Lock()
-					if firstErr == nil {
+				denied, err := s.executeGmailTriage(ctx, action, t)
+				mu.Lock()
+				defer mu.Unlock()
+				if denied {
+					gmailDenied++
+					return
+				}
+				if err != nil {
+					var ireq *gmailmcp.InputRequiredError
+					if errors.As(err, &ireq) {
+						gmailApprovals = append(gmailApprovals, s.registerPendingGmailApproval(
+							oauth.AgentAccount{AccountID: ireq.AccountID, Email: ireq.AccountEmail, Endpoint: ireq.Endpoint},
+							ireq.Endpoint,
+							ireq,
+							gmailResumeFormatOpts{},
+						))
+					} else if firstErr == nil {
 						firstErr = err
 					}
-					mu.Unlock()
+					return
 				}
+				gmailApplied++
 			}(tgt)
 		}
 		wg.Wait()
-		if firstErr != nil {
+		if firstErr != nil && gmailApplied == 0 && len(gmailApprovals) == 0 && gmailDenied == 0 {
 			return nil, firstErr
 		}
 	}
 
+	if len(gmailApprovals) > 0 {
+		st := "partial_approval_required"
+		if len(localIDs) == 0 && gmailApplied == 0 && gmailDenied == 0 {
+			st = "approval_required"
+		}
+		out := map[string]any{
+			"status":            st,
+			"action":            action,
+			"threadIds":         args["threadIds"],
+			"approvalsRequired": gmailApprovals,
+		}
+		if firstErr != nil {
+			out["partialError"] = firstErr.Error()
+		}
+		return out, nil
+	}
 	if len(gmailTargets) > 0 && len(localIDs) == 0 {
+		if gmailApplied == 0 && gmailDenied > 0 {
+			return map[string]any{"status": "denied", "action": action, "threadIds": args["threadIds"]}, nil
+		}
 		if action == "snooze" {
 			return map[string]any{"status": "snoozed", "threadIds": args["threadIds"]}, nil
 		}
-		return map[string]any{"status": "applied", "action": action, "threadIds": args["threadIds"]}, nil
+		out := map[string]any{"status": "applied", "action": action, "threadIds": args["threadIds"]}
+		if firstErr != nil {
+			out["partialError"] = firstErr.Error()
+		}
+		return out, nil
 	}
 	if action == "snooze" {
 		if until := strArg(args, "until"); until == "" {
@@ -1941,35 +2152,53 @@ func daemonTriageMethod(action string, args map[string]any) (string, bool) {
 	}
 }
 
-func (s *Server) executeGmailTriage(ctx context.Context, action string, t resolvedTriageTarget) error {
-	cli, _, _, err := s.gmailClient(ctx, t.acctEmail)
+func (s *Server) executeGmailTriage(ctx context.Context, action string, t resolvedTriageTarget) (bool, error) {
+	cli, agentAcct, resolvedEP, err := s.gmailClient(ctx, t.acctEmail)
 	if err != nil {
-		return err
+		return false, err
+	}
+	runStep := func(op func() error) (bool, error) {
+		err := op()
+		if err == nil {
+			return false, nil
+		}
+		var ireq *gmailmcp.InputRequiredError
+		if !errors.As(err, &ireq) {
+			return false, err
+		}
+		ireq.AccountID = agentAcct.AccountID
+		ireq.AccountEmail = agentAcct.Email
+		ireq.Endpoint = resolvedEP
+		if !s.clientElicitation.Load() {
+			return false, ireq
+		}
+		_, denied, rerr := s.resumeInteractiveRaw(ctx, cli, agentAcct, resolvedEP, ireq)
+		return denied, rerr
 	}
 	switch action {
 	case "archive":
-		return cli.UnlabelThread(ctx, t.providerThreadID, []string{"INBOX"})
+		return runStep(func() error { return cli.UnlabelThread(ctx, t.providerThreadID, []string{"INBOX"}) })
 	case "move_to_inbox":
-		return cli.LabelThread(ctx, t.providerThreadID, []string{"INBOX"})
+		return runStep(func() error { return cli.LabelThread(ctx, t.providerThreadID, []string{"INBOX"}) })
 	case "mark_read":
-		return cli.UnlabelThread(ctx, t.providerThreadID, []string{"UNREAD"})
+		return runStep(func() error { return cli.UnlabelThread(ctx, t.providerThreadID, []string{"UNREAD"}) })
 	case "mark_unread":
-		return cli.LabelThread(ctx, t.providerThreadID, []string{"UNREAD"})
+		return runStep(func() error { return cli.LabelThread(ctx, t.providerThreadID, []string{"UNREAD"}) })
 	case "star":
-		return cli.LabelThread(ctx, t.providerThreadID, []string{"STARRED"})
+		return runStep(func() error { return cli.LabelThread(ctx, t.providerThreadID, []string{"STARRED"}) })
 	case "unstar":
-		return cli.UnlabelThread(ctx, t.providerThreadID, []string{"STARRED"})
+		return runStep(func() error { return cli.UnlabelThread(ctx, t.providerThreadID, []string{"STARRED"}) })
 	case "spam":
-		return cli.MarkThreadSpam(ctx, t.providerThreadID)
+		return runStep(func() error { return cli.MarkThreadSpam(ctx, t.providerThreadID) })
 	case "unspam":
-		if err := cli.UnmarkThreadSpam(ctx, t.providerThreadID); err != nil {
-			return err
+		if denied, err := runStep(func() error { return cli.UnmarkThreadSpam(ctx, t.providerThreadID) }); err != nil || denied {
+			return denied, err
 		}
-		return cli.LabelThread(ctx, t.providerThreadID, []string{"INBOX"})
+		return runStep(func() error { return cli.LabelThread(ctx, t.providerThreadID, []string{"INBOX"}) })
 	case "trash":
-		return cli.TrashThread(ctx, t.providerThreadID)
+		return runStep(func() error { return cli.TrashThread(ctx, t.providerThreadID) })
 	default:
-		return fmt.Errorf("unsupported Gmail MCP triage action %q", action)
+		return false, fmt.Errorf("unsupported Gmail MCP triage action %q", action)
 	}
 }
 
@@ -2056,7 +2285,12 @@ func (s *Server) sendEmailFederated(ctx context.Context, args map[string]any) (a
 			HTMLBody:    htmlDoc,
 			Attachments: atts,
 		}); uerr != nil {
-			return nil, uerr
+			if paused, handled, herr := s.handleGmailPreStepError(ctx, cli, agentAcct, resolvedEP, uerr, nil); handled {
+				if herr != nil {
+					return nil, herr
+				}
+				return paused, nil
+			}
 		}
 	}
 
@@ -2123,7 +2357,12 @@ func (s *Server) replyThreadFederated(ctx context.Context, args map[string]any) 
 	}
 	th, err := cli.GetThread(ctx, resolvedRef.providerID, "MINIMAL")
 	if err != nil {
-		return nil, err
+		if paused, handled, herr := s.handleGmailPreStepError(ctx, cli, agentAcct, resolvedEP, err, &th); handled {
+			if herr != nil {
+				return nil, herr
+			}
+			return paused, nil
+		}
 	}
 	if len(th.Messages) == 0 {
 		return nil, fmt.Errorf("thread %s contains no messages to reply to", gmailmcp.FormatScopedID(agentAcct.Email, resolvedRef.providerID))
@@ -2186,7 +2425,12 @@ func (s *Server) forwardThreadFederated(ctx context.Context, args map[string]any
 	}
 	th, err := cli.GetThread(ctx, resolvedRef.providerID, "MINIMAL")
 	if err != nil {
-		return nil, err
+		if paused, handled, herr := s.handleGmailPreStepError(ctx, cli, agentAcct, resolvedEP, err, &th); handled {
+			if herr != nil {
+				return nil, herr
+			}
+			return paused, nil
+		}
 	}
 	if len(th.Messages) == 0 {
 		return nil, fmt.Errorf("thread %s contains no messages to forward", gmailmcp.FormatScopedID(agentAcct.Email, resolvedRef.providerID))
@@ -2204,6 +2448,49 @@ func (s *Server) forwardThreadFederated(ctx context.Context, args map[string]any
 	return s.finishGmailOutbound(ctx, cli, agentAcct, resolvedEP, msg, err)
 }
 
+type gmailResumeFormatOpts struct {
+	MaxBodyChars int
+	OnlyLatest   bool
+	LatestCount  int
+}
+
+func (s *Server) handleGmailPreStepError(
+	ctx context.Context,
+	cli *gmailmcp.Client,
+	acct oauth.AgentAccount,
+	resolvedEP string,
+	err error,
+	decodeInto any,
+) (pausedResp map[string]any, handled bool, retErr error) {
+	var ireq *gmailmcp.InputRequiredError
+	if !errors.As(err, &ireq) {
+		return nil, true, err
+	}
+	ireq.AccountID = acct.AccountID
+	ireq.AccountEmail = acct.Email
+	ireq.Endpoint = resolvedEP
+	if !s.clientElicitation.Load() {
+		return s.registerPendingGmailApproval(acct, resolvedEP, ireq, gmailResumeFormatOpts{}), true, nil
+	}
+	rawRes, denied, rerr := s.resumeInteractiveRaw(ctx, cli, acct, resolvedEP, ireq)
+	if rerr != nil {
+		return nil, true, rerr
+	}
+	if denied {
+		return map[string]any{
+			"status":       "denied",
+			"accountEmail": acct.Email,
+			"tool":         ireq.ToolName,
+		}, true, nil
+	}
+	if decodeInto != nil {
+		if derr := gmailmcp.DecodeResult(rawRes, decodeInto); derr != nil {
+			return nil, true, derr
+		}
+	}
+	return nil, false, nil
+}
+
 func (s *Server) finishGmailOutbound(
 	ctx context.Context,
 	cli *gmailmcp.Client,
@@ -2219,12 +2506,43 @@ func (s *Server) finishGmailOutbound(
 	if !errors.As(err, &ireq) {
 		return nil, err
 	}
+	return s.handleGmailInputRequired(ctx, cli, acct, resolvedEP, ireq, gmailResumeFormatOpts{})
+}
+
+func (s *Server) handleGmailInputRequired(
+	ctx context.Context,
+	cli *gmailmcp.Client,
+	acct oauth.AgentAccount,
+	resolvedEP string,
+	ireq *gmailmcp.InputRequiredError,
+	opts gmailResumeFormatOpts,
+) (map[string]any, error) {
 	ireq.AccountID = acct.AccountID
 	ireq.AccountEmail = acct.Email
 	ireq.Endpoint = resolvedEP
 
 	if s.clientElicitation.Load() {
-		return s.proxyInteractiveElicitation(ctx, cli, acct, ireq)
+		return s.proxyInteractiveElicitation(ctx, cli, acct, resolvedEP, ireq, opts)
+	}
+	return s.registerPendingGmailApproval(acct, resolvedEP, ireq, opts), nil
+}
+
+func (s *Server) registerPendingGmailApproval(
+	acct oauth.AgentAccount,
+	resolvedEP string,
+	ireq *gmailmcp.InputRequiredError,
+	opts gmailResumeFormatOpts,
+) map[string]any {
+	reqKey := ireq.RequestKey
+	if reqKey == "" {
+		reqKey = "approval_choice"
+	}
+	fieldKey := ireq.FieldKey
+	if fieldKey == "" {
+		fieldKey = "approval_choice"
+	}
+	if resolvedEP == "" {
+		resolvedEP = ireq.Endpoint
 	}
 
 	token := newRandomToken(16)
@@ -2240,18 +2558,26 @@ func (s *Server) finishGmailOutbound(
 		}
 	}
 	s.pendingApprovals[token] = pendingGmailApproval{
+		AccountID:     acct.AccountID,
 		AccountEmail:  acct.Email,
 		Endpoint:      resolvedEP,
 		ToolName:      ireq.ToolName,
 		Arguments:     ireq.Arguments,
 		RequestState:  ireq.RequestState,
+		RequestKey:    reqKey,
+		FieldKey:      fieldKey,
 		PromptMessage: ireq.PromptMessage,
-		Choices:       ireq.Choices,
+		QuestionTitle: ireq.QuestionTitle,
+		Choices:       append([]string(nil), ireq.Choices...),
+		ChoiceLabels:  append([]string(nil), ireq.ChoiceLabels...),
+		MaxBodyChars:  opts.MaxBodyChars,
+		OnlyLatest:    opts.OnlyLatest,
+		LatestCount:   opts.LatestCount,
 		ExpiresAt:     now.Add(pendingApprovalTTL),
 	}
 	s.pendingApprovalsMu.Unlock()
 
-	return map[string]any{
+	out := map[string]any{
 		"status":        "approval_required",
 		"approvalToken": token,
 		"accountId":     acct.AccountID,
@@ -2259,8 +2585,15 @@ func (s *Server) finishGmailOutbound(
 		"tool":          ireq.ToolName,
 		"message":       ireq.PromptMessage,
 		"choices":       ireq.Choices,
-		"instructions":  "Google Workspace MCP requires human confirmation before executing this action. Present the message details to the user and call confirm_gmail_action with approvalToken and decision='approve' or 'deny'.",
-	}, nil
+		"instructions":  "Google Workspace MCP requires human confirmation before completing this action. Present the prompt and choices to the user and call confirm_gmail_action with approvalToken and the chosen decision (e.g. 'approve', 'deny', 'allow_resource_always', or 'allow_tool_always').",
+	}
+	if ireq.QuestionTitle != "" {
+		out["title"] = ireq.QuestionTitle
+	}
+	if len(ireq.ChoiceLabels) > 0 {
+		out["choiceLabels"] = ireq.ChoiceLabels
+	}
+	return out
 }
 
 func formatSentGmailMessage(acct oauth.AgentAccount, msg gmailmcp.Message) map[string]any {
@@ -2283,63 +2616,134 @@ func formatSentGmailMessage(acct oauth.AgentAccount, msg gmailmcp.Message) map[s
 	return out
 }
 
-func (s *Server) proxyInteractiveElicitation(ctx context.Context, cli *gmailmcp.Client, acct oauth.AgentAccount, ireq *gmailmcp.InputRequiredError) (any, error) {
-	elicitParams := buildClientElicitationParams(ireq)
-	resp, err := s.sendClientRequest(ctx, "elicitation/create", elicitParams)
+func (s *Server) proxyInteractiveElicitation(
+	ctx context.Context,
+	cli *gmailmcp.Client,
+	acct oauth.AgentAccount,
+	resolvedEP string,
+	ireq *gmailmcp.InputRequiredError,
+	opts gmailResumeFormatOpts,
+) (map[string]any, error) {
+	res, denied, err := s.resumeInteractiveRaw(ctx, cli, acct, resolvedEP, ireq)
 	if err != nil {
-		return nil, fmt.Errorf("MCP elicitation/create failed: %w", err)
+		return nil, err
 	}
-	if resp.Error != nil {
-		return nil, fmt.Errorf("MCP elicitation rejected (%d): %s", resp.Error.Code, resp.Error.Message)
-	}
-
-	var parsed struct {
-		Action  string         `json:"action"`
-		Content map[string]any `json:"content"`
-	}
-	if err := json.Unmarshal(resp.Result, &parsed); err != nil {
-		return nil, fmt.Errorf("invalid elicitation response: %w", err)
-	}
-	action := strings.ToLower(strings.TrimSpace(parsed.Action))
-	if action == "" {
-		action = "decline"
-	}
-	choice := "ALLOW_ONCE"
-	if action != "accept" {
-		choice = "DENY_ONCE"
-	} else if c, ok := parsed.Content["approval_choice"].(string); ok && c != "" {
-		choice = c
-	}
-
-	inputResponses := map[string]any{
-		"approval_choice": map[string]any{
-			"action":  action,
-			"content": map[string]any{"approval_choice": choice},
-		},
-	}
-	res, rerr := cli.ResumeTool(ctx, ireq.ToolName, ireq.Arguments, ireq.RequestState, inputResponses)
-	if action != "accept" {
+	if denied {
 		return map[string]any{
 			"status":       "denied",
 			"accountEmail": acct.Email,
 			"tool":         ireq.ToolName,
 		}, nil
 	}
-	if rerr != nil {
-		return nil, rerr
+	return s.formatResumedGmailResult(ctx, acct, ireq.ToolName, ireq.Arguments, res, opts)
+}
+
+func (s *Server) resumeInteractiveRaw(
+	ctx context.Context,
+	cli *gmailmcp.Client,
+	acct oauth.AgentAccount,
+	resolvedEP string,
+	ireq *gmailmcp.InputRequiredError,
+) (*gmailmcp.CallToolResult, bool, error) {
+	cur := ireq
+	for round := 0; round < 5; round++ {
+		if cur.AccountEmail == "" {
+			cur.AccountEmail = acct.Email
+		}
+		if cur.AccountID == "" {
+			cur.AccountID = acct.AccountID
+		}
+		if cur.Endpoint == "" {
+			cur.Endpoint = resolvedEP
+		}
+		elicitParams := buildClientElicitationParams(cur)
+		resp, err := s.sendClientRequest(ctx, "elicitation/create", elicitParams)
+		if err != nil {
+			return nil, false, fmt.Errorf("MCP elicitation/create failed: %w", err)
+		}
+		if resp.Error != nil {
+			return nil, false, fmt.Errorf("MCP elicitation rejected (%d): %s", resp.Error.Code, resp.Error.Message)
+		}
+
+		var parsed struct {
+			Action  string         `json:"action"`
+			Content map[string]any `json:"content"`
+		}
+		if err := json.Unmarshal(resp.Result, &parsed); err != nil {
+			return nil, false, fmt.Errorf("invalid elicitation response: %w", err)
+		}
+		action := strings.ToLower(strings.TrimSpace(parsed.Action))
+		if action == "" {
+			action = "decline"
+		}
+		reqKey := cur.RequestKey
+		if reqKey == "" {
+			reqKey = "approval_choice"
+		}
+		fieldKey := cur.FieldKey
+		if fieldKey == "" {
+			fieldKey = "approval_choice"
+		}
+
+		choice := ""
+		isDeny := action != "accept"
+		if !isDeny {
+			if c, ok := parsed.Content[fieldKey].(string); ok && c != "" {
+				choice = c
+			} else if c, ok := parsed.Content["approval_choice"].(string); ok && c != "" {
+				choice = c
+			} else if slices.Contains(cur.Choices, "ALLOW_ONCE") {
+				choice = "ALLOW_ONCE"
+			} else if len(cur.Choices) > 0 {
+				choice = cur.Choices[0]
+			} else {
+				choice = "ALLOW_ONCE"
+			}
+			if strings.Contains(strings.ToUpper(choice), "DENY") {
+				isDeny = true
+			}
+		} else if len(cur.Choices) == 0 || slices.Contains(cur.Choices, "DENY_ONCE") {
+			action = "accept"
+			choice = "DENY_ONCE"
+		}
+
+		inputResponses := buildInputResponses(reqKey, fieldKey, action, choice)
+		res, rerr := cli.ResumeTool(ctx, cur.ToolName, cur.Arguments, cur.RequestState, inputResponses)
+		if isDeny {
+			if rerr != nil && !isUserDeniedMCPError(rerr) {
+				var nextReq *gmailmcp.InputRequiredError
+				if !errors.As(rerr, &nextReq) {
+					return nil, true, rerr
+				}
+			}
+			return nil, true, nil
+		}
+		if rerr != nil {
+			var nextReq *gmailmcp.InputRequiredError
+			if errors.As(rerr, &nextReq) {
+				cur = nextReq
+				continue
+			}
+			return nil, false, rerr
+		}
+		return res, false, nil
 	}
-	var msg gmailmcp.Message
-	if err := gmailmcp.DecodeResult(res, &msg); err != nil {
-		return nil, err
-	}
-	return formatSentGmailMessage(acct, msg), nil
+	return nil, false, fmt.Errorf("exceeded maximum interactive confirmation rounds for %s", ireq.ToolName)
 }
 
 func buildClientElicitationParams(ireq *gmailmcp.InputRequiredError) map[string]any {
-	if ac, ok := ireq.InputRequests["approval_choice"].(map[string]any); ok {
+	reqKey := ireq.RequestKey
+	if reqKey == "" {
+		reqKey = "approval_choice"
+	}
+	if ac, ok := ireq.InputRequests[reqKey].(map[string]any); ok {
 		if params, ok := ac["params"].(map[string]any); ok {
 			return params
 		}
+	}
+	fieldKey := ireq.FieldKey
+	if fieldKey == "" {
+		fieldKey = "approval_choice"
 	}
 	choices := ireq.Choices
 	if len(choices) == 0 {
@@ -2349,31 +2753,249 @@ func buildClientElicitationParams(ireq *gmailmcp.InputRequiredError) map[string]
 	if msg == "" {
 		msg = fmt.Sprintf("Approve %s on %s?", ireq.ToolName, ireq.AccountEmail)
 	}
+	prop := map[string]any{
+		"type": "string",
+		"enum": choices,
+	}
+	if ireq.QuestionTitle != "" {
+		prop["title"] = ireq.QuestionTitle
+	}
+	if len(ireq.ChoiceLabels) == len(choices) && len(choices) > 0 {
+		prop["enumNames"] = ireq.ChoiceLabels
+	}
 	return map[string]any{
 		"mode":    "form",
 		"message": msg,
 		"requestedSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"approval_choice": map[string]any{
-					"type": "string",
-					"enum": choices,
-				},
+				fieldKey: prop,
 			},
-			"required": []string{"approval_choice"},
+			"required": []string{fieldKey},
 		},
 	}
 }
 
+func buildInputResponses(reqKey, fieldKey, action, choice string) map[string]any {
+	if reqKey == "" {
+		reqKey = "approval_choice"
+	}
+	if fieldKey == "" {
+		fieldKey = "approval_choice"
+	}
+	entry := map[string]any{
+		"action": action,
+	}
+	if action == "accept" && choice != "" {
+		entry["content"] = map[string]any{
+			fieldKey: choice,
+		}
+	}
+	return map[string]any{
+		reqKey: entry,
+	}
+}
+
+func resolveApprovalDecision(rawDecision string, choices []string) (action, choice string, isDeny bool, err error) {
+	raw := strings.TrimSpace(rawDecision)
+	lower := strings.ToLower(raw)
+	upper := strings.ToUpper(raw)
+
+	denyOutcome := func() (string, string, bool, error) {
+		if len(choices) == 0 || slices.Contains(choices, "DENY_ONCE") {
+			return "accept", "DENY_ONCE", true, nil
+		}
+		return "decline", "", true, nil
+	}
+
+	requireChoice := func(target string) (string, string, bool, error) {
+		if len(choices) > 0 && !slices.Contains(choices, target) {
+			return "", "", false, fmt.Errorf("decision %q (%s) is not offered for this prompt (available choices: %s)", rawDecision, target, strings.Join(choices, ", "))
+		}
+		return "accept", target, false, nil
+	}
+
+	switch lower {
+	case "deny", "deny_once":
+		return denyOutcome()
+	case "approve", "allow_once":
+		if len(choices) == 0 || slices.Contains(choices, "ALLOW_ONCE") {
+			return "accept", "ALLOW_ONCE", false, nil
+		}
+		return "", "", false, fmt.Errorf("decision %q (ALLOW_ONCE) is not offered for this prompt (available choices: %s)", rawDecision, strings.Join(choices, ", "))
+	case "allow_resource_always":
+		return requireChoice("ALLOW_RESOURCE_ALWAYS")
+	case "allow_tool_always":
+		return requireChoice("ALLOW_TOOL_ALWAYS")
+	case "allow_audience_always":
+		return requireChoice("ALLOW_AUDIENCE_ALWAYS")
+	case "allow_always":
+		if len(choices) == 0 {
+			return "accept", "ALLOW_ALWAYS", false, nil
+		}
+		for _, cand := range []string{"ALLOW_ALWAYS", "ALLOW_RESOURCE_ALWAYS", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "ALLOW_ONCE"} {
+			if slices.Contains(choices, cand) {
+				return "accept", cand, false, nil
+			}
+		}
+		return "", "", false, fmt.Errorf("decision %q could not match any offered choice (%s)", rawDecision, strings.Join(choices, ", "))
+	default:
+		for _, c := range choices {
+			if c == raw || strings.EqualFold(c, raw) {
+				if strings.Contains(strings.ToUpper(c), "DENY") {
+					return "accept", c, true, nil
+				}
+				return "accept", c, false, nil
+			}
+		}
+		if len(choices) == 0 {
+			switch upper {
+			case "ALLOW_ONCE", "ALLOW_ALWAYS", "ALLOW_RESOURCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "ALLOW_AUDIENCE_ALWAYS":
+				return "accept", upper, false, nil
+			}
+		}
+		return "", "", false, fmt.Errorf("invalid decision %q (want 'approve', 'deny', 'allow_always', 'allow_resource_always', 'allow_tool_always', 'allow_audience_always', or one of [%s])", rawDecision, strings.Join(choices, ", "))
+	}
+}
+
+func isUserDeniedMCPError(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "userdenied") ||
+		strings.Contains(lower, "user_denied") ||
+		strings.Contains(lower, "denied by user") ||
+		strings.Contains(lower, "user declined")
+}
+
+func (s *Server) formatResumedGmailResult(
+	ctx context.Context,
+	acct oauth.AgentAccount,
+	toolName string,
+	args map[string]any,
+	res *gmailmcp.CallToolResult,
+	opts gmailResumeFormatOpts,
+) (map[string]any, error) {
+	switch toolName {
+	case "send_message", "reply", "forward":
+		var msg gmailmcp.Message
+		if err := gmailmcp.DecodeResult(res, &msg); err != nil {
+			return nil, err
+		}
+		return formatSentGmailMessage(acct, msg), nil
+
+	case "get_thread":
+		var th gmailmcp.Thread
+		if err := gmailmcp.DecodeResult(res, &th); err != nil {
+			return nil, err
+		}
+		latestCount := opts.LatestCount
+		if latestCount <= 0 {
+			latestCount = 5
+		}
+		out := s.formatGmailThreadDetail(acct, th, opts.MaxBodyChars, opts.OnlyLatest, latestCount)
+		out["securityNotice"] = untrustedEmailNotice
+		return out, nil
+
+	case "search_threads":
+		var sr gmailmcp.SearchThreadsResponse
+		if err := gmailmcp.DecodeResult(res, &sr); err != nil {
+			return nil, err
+		}
+		labels, _ := s.gmailAccountLabels(ctx, models.AccountView{
+			ID:    acct.AccountID,
+			Email: acct.Email,
+			Type:  "gmail",
+		}, nil, false)
+		nameByID := make(map[string]string, len(labels))
+		for _, l := range labels {
+			nameByID[l.ID] = l.Name
+		}
+		items := make([]map[string]any, 0, len(sr.Threads))
+		for _, th := range sr.Threads {
+			s.rememberThreadAccount(th.ID, acct.Email)
+			item, _ := mapGmailThreadSummary(th, acct.AccountID, acct.Email, nameByID)
+			items = append(items, item)
+		}
+		out := map[string]any{
+			"securityNotice": untrustedEmailNotice,
+			"accountEmail":   acct.Email,
+			"count":          len(items),
+			"threads":        items,
+		}
+		if sr.NextPageToken != "" {
+			out["nextPageTokens"] = map[string]string{acct.Email: sr.NextPageToken}
+		}
+		if sr.OmittedContent != nil && len(sr.OmittedContent.OmittedReasonCounts) > 0 {
+			out["omittedContent"] = map[string]gmailmcp.OmittedContentSummary{acct.Email: *sr.OmittedContent}
+		}
+		return out, nil
+
+	case "list_drafts":
+		var ld gmailmcp.ListDraftsResponse
+		if err := gmailmcp.DecodeResult(res, &ld); err != nil {
+			return nil, err
+		}
+		drafts := make([]map[string]any, 0, len(ld.Drafts))
+		for _, d := range ld.Drafts {
+			drafts = append(drafts, formatGmailDraftItem(acct, d, false))
+		}
+		return map[string]any{
+			"accountEmail": acct.Email,
+			"count":        len(drafts),
+			"drafts":       drafts,
+		}, nil
+
+	case "create_draft", "update_draft":
+		var d gmailmcp.Draft
+		if err := gmailmcp.DecodeResult(res, &d); err != nil {
+			return nil, err
+		}
+		return formatGmailDraftItem(acct, d, true), nil
+
+	case "trash_thread", "untrash_thread", "mark_thread_spam", "unmark_thread_spam", "label_thread", "unlabel_thread":
+		return map[string]any{
+			"status":       "applied",
+			"tool":         toolName,
+			"accountEmail": acct.Email,
+			"arguments":    args,
+		}, nil
+
+	case "create_label", "update_label":
+		var lbl gmailmcp.Label
+		if err := gmailmcp.DecodeResult(res, &lbl); err != nil {
+			return nil, err
+		}
+		s.invalidateLabelsCache()
+		return map[string]any{
+			"status": "applied",
+			"label":  mcpLabelToView(acct.AccountID, lbl),
+		}, nil
+
+	default:
+		var decoded any
+		if err := gmailmcp.DecodeResult(res, &decoded); err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"status":       "completed",
+			"tool":         toolName,
+			"accountEmail": acct.Email,
+			"result":       decoded,
+		}, nil
+	}
+}
+
 func (s *Server) confirmGmailActionHandler(ctx context.Context, args map[string]any) (any, error) {
+	if s.gmailGateway == nil {
+		return nil, errors.New("Gmail MCP gateway is not configured")
+	}
 	token := strArg(args, "approvalToken")
 	if token == "" {
 		return nil, errors.New("approvalToken is required")
 	}
-	decision := strings.ToLower(strArg(args, "decision"))
-	if decision != "approve" && decision != "deny" && decision != "allow_always" {
-		return nil, fmt.Errorf("invalid decision %q (want 'approve', 'deny', or 'allow_always')", decision)
-	}
+	rawDecision := strArg(args, "decision")
 
 	s.pendingApprovalsMu.Lock()
 	entry, ok := s.pendingApprovals[token]
@@ -2389,44 +3011,62 @@ func (s *Server) confirmGmailActionHandler(ctx context.Context, args map[string]
 		return nil, errors.New("approvalToken expired; repeat the request to start a fresh confirmation")
 	}
 
-	cli, agentAcct, _, err := s.gmailGateway.ClientFor(ctx, entry.AccountEmail, entry.Endpoint)
+	action, choice, isDeny, derr := resolveApprovalDecision(rawDecision, entry.Choices)
+	if derr != nil {
+		// Restore unused token on validation error so the caller can retry with a valid decision.
+		s.pendingApprovalsMu.Lock()
+		s.pendingApprovals[token] = entry
+		s.pendingApprovalsMu.Unlock()
+		return nil, derr
+	}
+
+	cli, agentAcct, resolvedEP, err := s.gmailGateway.ClientFor(ctx, entry.AccountEmail, entry.Endpoint)
 	if err != nil {
 		return nil, err
 	}
-
-	action := "accept"
-	choice := "ALLOW_ONCE"
-	switch decision {
-	case "deny":
-		action = "decline"
-		choice = "DENY_ONCE"
-	case "allow_always":
-		if slices.Contains(entry.Choices, "ALLOW_ALWAYS") {
-			choice = "ALLOW_ALWAYS"
-		}
+	if agentAcct.AccountID == "" {
+		agentAcct.AccountID = entry.AccountID
 	}
 
-	res, rerr := cli.ResumeTool(ctx, entry.ToolName, entry.Arguments, entry.RequestState, map[string]any{
-		"approval_choice": map[string]any{
-			"action":  action,
-			"content": map[string]any{"approval_choice": choice},
-		},
-	})
-	if decision == "deny" {
+	inputResponses := buildInputResponses(entry.RequestKey, entry.FieldKey, action, choice)
+	res, rerr := cli.ResumeTool(ctx, entry.ToolName, entry.Arguments, entry.RequestState, inputResponses)
+	if rerr != nil {
+		var ireq *gmailmcp.InputRequiredError
+		if errors.As(rerr, &ireq) {
+			ireq.AccountID = agentAcct.AccountID
+			ireq.AccountEmail = agentAcct.Email
+			ireq.Endpoint = resolvedEP
+			return s.registerPendingGmailApproval(agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{
+				MaxBodyChars: entry.MaxBodyChars,
+				OnlyLatest:   entry.OnlyLatest,
+				LatestCount:  entry.LatestCount,
+			}), nil
+		}
+		if isDeny {
+			out := map[string]any{
+				"status":       "denied",
+				"accountEmail": agentAcct.Email,
+				"tool":         entry.ToolName,
+			}
+			if !isUserDeniedMCPError(rerr) {
+				out["upstreamError"] = rerr.Error()
+			}
+			return out, nil
+		}
+		return nil, rerr
+	}
+	if isDeny {
 		return map[string]any{
 			"status":       "denied",
 			"accountEmail": agentAcct.Email,
 			"tool":         entry.ToolName,
 		}, nil
 	}
-	if rerr != nil {
-		return nil, rerr
-	}
-	var msg gmailmcp.Message
-	if err := gmailmcp.DecodeResult(res, &msg); err != nil {
-		return nil, err
-	}
-	return formatSentGmailMessage(agentAcct, msg), nil
+	return s.formatResumedGmailResult(ctx, agentAcct, entry.ToolName, entry.Arguments, res, gmailResumeFormatOpts{
+		MaxBodyChars: entry.MaxBodyChars,
+		OnlyLatest:   entry.OnlyLatest,
+		LatestCount:  entry.LatestCount,
+	})
 }
 
 // --- Labels -----------------------------------------------------------
@@ -2604,19 +3244,43 @@ func (s *Server) labelThreadsFederated(ctx context.Context, args map[string]any)
 		}
 	}
 
+	var (
+		gmailApprovals []map[string]any
+		gmailApplied   int
+		gmailDenied    int
+	)
 	for _, tgt := range gmailTargets {
 		part, perr := s.partitionAccounts(ctx, tgt.acctEmail)
 		if perr != nil || len(part.gmailMCP) == 0 {
 			return nil, fmt.Errorf("Gmail account %s unavailable for label_threads", tgt.acctEmail)
 		}
 		acct := part.gmailMCP[0]
-		cli, _, _, cerr := s.gmailClient(ctx, acct.Email)
+		cli, agentAcct, resolvedEP, cerr := s.gmailClient(ctx, acct.Email)
 		if cerr != nil {
 			return nil, cerr
 		}
 		catalog, lerr := s.gmailAccountLabels(ctx, acct, cli, false)
 		if lerr != nil {
-			return nil, lerr
+			var ireq *gmailmcp.InputRequiredError
+			if errors.As(lerr, &ireq) {
+				if paused, handled, herr := s.handleGmailPreStepError(ctx, cli, agentAcct, resolvedEP, lerr, nil); handled {
+					if herr != nil {
+						return nil, herr
+					}
+					if st, _ := paused["status"].(string); st == "denied" {
+						gmailDenied++
+						continue
+					}
+					gmailApprovals = append(gmailApprovals, paused)
+					continue
+				}
+				catalog, lerr = s.gmailAccountLabels(ctx, acct, cli, false)
+				if lerr != nil {
+					return nil, lerr
+				}
+			} else {
+				return nil, lerr
+			}
 		}
 		resolveIDs := func(specs []string) ([]string, error) {
 			var ids []string
@@ -2646,16 +3310,59 @@ func (s *Server) labelThreadsFederated(ctx context.Context, args map[string]any)
 		if rerr != nil {
 			return nil, rerr
 		}
+		targetCompleted := true
 		if len(addIDs) > 0 {
 			if err := cli.LabelThread(ctx, tgt.providerThreadID, addIDs); err != nil {
-				return nil, err
+				if paused, handled, herr := s.handleGmailPreStepError(ctx, cli, agentAcct, resolvedEP, err, nil); handled {
+					if herr != nil {
+						return nil, herr
+					}
+					if st, _ := paused["status"].(string); st == "denied" {
+						gmailDenied++
+						targetCompleted = false
+					} else {
+						gmailApprovals = append(gmailApprovals, paused)
+						targetCompleted = false
+					}
+				}
 			}
 		}
-		if len(remIDs) > 0 {
+		if targetCompleted && len(remIDs) > 0 {
 			if err := cli.UnlabelThread(ctx, tgt.providerThreadID, remIDs); err != nil {
-				return nil, err
+				if paused, handled, herr := s.handleGmailPreStepError(ctx, cli, agentAcct, resolvedEP, err, nil); handled {
+					if herr != nil {
+						return nil, herr
+					}
+					if st, _ := paused["status"].(string); st == "denied" {
+						gmailDenied++
+						targetCompleted = false
+					} else {
+						gmailApprovals = append(gmailApprovals, paused)
+						targetCompleted = false
+					}
+				}
 			}
 		}
+		if targetCompleted {
+			gmailApplied++
+		}
+	}
+
+	if len(gmailApprovals) > 0 {
+		st := "partial_approval_required"
+		if len(localIDs) == 0 && gmailApplied == 0 && gmailDenied == 0 {
+			st = "approval_required"
+		}
+		return map[string]any{
+			"status":            st,
+			"threadIds":         args["threadIds"],
+			"add":               add,
+			"remove":            remove,
+			"approvalsRequired": gmailApprovals,
+		}, nil
+	}
+	if len(gmailTargets) > 0 && len(localIDs) == 0 && gmailApplied == 0 && gmailDenied > 0 {
+		return map[string]any{"status": "denied", "threadIds": args["threadIds"], "add": add, "remove": remove}, nil
 	}
 
 	status := "queued"
@@ -2696,7 +3403,7 @@ func (s *Server) createLabelFederated(ctx context.Context, args map[string]any) 
 	}
 
 	acct := part.gmailMCP[0]
-	cli, _, _, err := s.gmailClient(ctx, acct.Email)
+	cli, agentAcct, resolvedEP, err := s.gmailClient(ctx, acct.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -2721,6 +3428,10 @@ func (s *Server) createLabelFederated(ctx context.Context, args map[string]any) 
 	}
 	created, err := cli.CreateLabel(ctx, params)
 	if err != nil {
+		var ireq *gmailmcp.InputRequiredError
+		if errors.As(err, &ireq) {
+			return s.handleGmailInputRequired(ctx, cli, agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{})
+		}
 		return nil, err
 	}
 	s.invalidateLabelsCache()
@@ -2777,7 +3488,7 @@ func (s *Server) updateLabelFederated(ctx context.Context, args map[string]any) 
 		return nil, errors.New("removing a label color is not supported by gmailmcp.googleapis.com update_label; pass 'colorBg' + 'colorText' to change the color")
 	}
 	acct := part.gmailMCP[0]
-	cli, _, _, err := s.gmailClient(ctx, acct.Email)
+	cli, agentAcct, resolvedEP, err := s.gmailClient(ctx, acct.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -2797,6 +3508,10 @@ func (s *Server) updateLabelFederated(ctx context.Context, args map[string]any) 
 	}
 	updated, err := cli.UpdateLabel(ctx, params)
 	if err != nil {
+		var ireq *gmailmcp.InputRequiredError
+		if errors.As(err, &ireq) {
+			return s.handleGmailInputRequired(ctx, cli, agentAcct, resolvedEP, ireq, gmailResumeFormatOpts{})
+		}
 		return nil, err
 	}
 	s.invalidateLabelsCache()

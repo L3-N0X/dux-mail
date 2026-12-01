@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -324,22 +325,20 @@ func (c *Client) callTool(ctx context.Context, name string, args map[string]any,
 		return nil, fmt.Errorf("gmailmcp decode tools/call result: %w", err)
 	}
 
-	if res.ResultType == "input_required" || (res.RequestState != "" && len(res.InputRequests) > 0) {
-		state := res.RequestState
-		if state == "" {
-			if s, ok := res.InputRequests["requestState"].(string); ok {
-				state = s
-			}
-		}
-		prompt, choices := extractElicitationInfo(res.InputRequests)
+	if state, reqs, metaTitle, ok := parseInputRequired(&res); ok {
+		prompt, title, reqKey, fieldKey, choices, choiceLabels := extractElicitationInfo(reqs, metaTitle)
 		return nil, &InputRequiredError{
 			Endpoint:      c.endpoint,
 			ToolName:      name,
 			Arguments:     args,
 			RequestState:  state,
-			InputRequests: res.InputRequests,
+			InputRequests: reqs,
 			PromptMessage: prompt,
+			QuestionTitle: title,
+			RequestKey:    reqKey,
+			FieldKey:      fieldKey,
 			Choices:       choices,
+			ChoiceLabels:  choiceLabels,
 		}
 	}
 
@@ -360,50 +359,211 @@ func (c *Client) callTool(ctx context.Context, name string, args map[string]any,
 	return &res, nil
 }
 
-func extractElicitationInfo(reqs map[string]any) (prompt string, choices []string) {
-	if len(reqs) == 0 {
-		return "", nil
+func parseInputRequired(res *CallToolResult) (state string, reqs map[string]any, metaTitle string, ok bool) {
+	if res == nil {
+		return "", nil, "", false
 	}
-	// Prefer "approval_choice" entry per Google Workspace HITL documentation.
-	keys := make([]string, 0, len(reqs))
-	if _, ok := reqs["approval_choice"]; ok {
-		keys = append(keys, "approval_choice")
+	if strings.EqualFold(res.ResultType, "input_required") ||
+		strings.EqualFold(res.ResultType, "RESULT_TYPE_INPUT_REQUIRED") ||
+		(res.RequestState != "" && len(res.InputRequests) > 0) {
+		state = res.RequestState
+		if state == "" {
+			if s, ok := res.InputRequests["requestState"].(string); ok {
+				state = s
+			}
+		}
+		return state, res.InputRequests, "", true
 	}
-	for k := range reqs {
-		if k == "approval_choice" || k == "requestState" {
+
+	decodeWrapped := func(raw []byte) (string, map[string]any, string, bool) {
+		var wrapped struct {
+			InputRequiredResult *struct {
+				ResultType    string         `json:"resultType"`
+				RequestState  string         `json:"requestState"`
+				Metadata      map[string]any `json:"metadata"`
+				InputRequests map[string]any `json:"inputRequests"`
+			} `json:"inputRequiredResult"`
+		}
+		if err := json.Unmarshal(raw, &wrapped); err != nil || wrapped.InputRequiredResult == nil {
+			return "", nil, "", false
+		}
+		ir := wrapped.InputRequiredResult
+		if !strings.EqualFold(ir.ResultType, "RESULT_TYPE_INPUT_REQUIRED") &&
+			!strings.EqualFold(ir.ResultType, "input_required") &&
+			(ir.RequestState == "" || len(ir.InputRequests) == 0) {
+			return "", nil, "", false
+		}
+		st := ir.RequestState
+		if st == "" {
+			if s, ok := ir.InputRequests["requestState"].(string); ok {
+				st = s
+			}
+		}
+		title, _ := ir.Metadata["title"].(string)
+		return st, ir.InputRequests, title, true
+	}
+
+	if sc := bytes.TrimSpace(res.StructuredContent); len(sc) > 0 && string(sc) != "null" {
+		if st, rqs, title, ok := decodeWrapped(sc); ok {
+			return st, rqs, title, true
+		}
+	}
+	for _, b := range res.Content {
+		txt := strings.TrimSpace(b.Text)
+		if !strings.HasPrefix(txt, "{") {
 			continue
 		}
-		keys = append(keys, k)
+		if st, rqs, title, ok := decodeWrapped([]byte(txt)); ok {
+			return st, rqs, title, true
+		}
 	}
+	return "", nil, "", false
+}
+
+func sortedMapKeys(m map[string]any, prefer ...string) []string {
+	keys := make([]string, 0, len(m))
+	seen := make(map[string]bool, len(prefer)+1)
+	seen["requestState"] = true
+	for _, p := range prefer {
+		if p != "" && !seen[p] {
+			if _, ok := m[p]; ok {
+				keys = append(keys, p)
+				seen[p] = true
+			}
+		}
+	}
+	var rest []string
+	for k := range m {
+		if !seen[k] {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	return append(keys, rest...)
+}
+
+func extractStringSlice(v any) []string {
+	raw, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func extractElicitationInfo(reqs map[string]any, metaTitle string) (prompt, title, reqKey, fieldKey string, choices, choiceLabels []string) {
+	if len(reqs) == 0 {
+		return "", metaTitle, "approval_choice", "approval_choice", nil, nil
+	}
+	keys := sortedMapKeys(reqs, "approval_choice")
 	for _, k := range keys {
 		entry, ok := reqs[k].(map[string]any)
 		if !ok {
 			continue
 		}
-		params, _ := entry["params"].(map[string]any)
-		if params == nil {
-			params = entry
+		if reqKey == "" {
+			reqKey = k
+		}
+		params, ok := entry["params"].(map[string]any)
+		if !ok {
+			if elicitReq, ok2 := entry["elicitRequest"].(map[string]any); ok2 {
+				params = elicitReq
+			} else {
+				params = entry
+			}
 		}
 		if msg, _ := params["message"].(string); msg != "" && prompt == "" {
 			prompt = msg
 		}
 		schema, _ := params["requestedSchema"].(map[string]any)
-		props, _ := schema["properties"].(map[string]any)
-		for _, rawProp := range props {
-			propMap, ok := rawProp.(map[string]any)
-			if !ok {
-				continue
-			}
-			if rawEnum, ok := propMap["enum"].([]any); ok {
-				for _, item := range rawEnum {
-					if s, ok := item.(string); ok && s != "" {
-						choices = append(choices, s)
+		if props, ok := schema["properties"].(map[string]any); ok && len(props) > 0 {
+			for _, propKey := range sortedMapKeys(props, k, "approval_choice") {
+				propMap, ok := props[propKey].(map[string]any)
+				if !ok {
+					continue
+				}
+				if fieldKey == "" {
+					fieldKey = propKey
+				}
+				if t, _ := propMap["title"].(string); t != "" && title == "" {
+					title = t
+				}
+				if c := extractStringSlice(propMap["enum"]); len(c) > 0 {
+					choices = c
+					choiceLabels = extractStringSlice(propMap["enumNames"])
+					reqKey = k
+					fieldKey = propKey
+					break
+				}
+				if rawOneOf, ok := propMap["oneOf"].([]any); ok {
+					var c, lbls []string
+					for _, rawOpt := range rawOneOf {
+						opt, ok := rawOpt.(map[string]any)
+						if !ok {
+							continue
+						}
+						if val, _ := opt["const"].(string); val != "" {
+							c = append(c, val)
+							lbl, _ := opt["title"].(string)
+							lbls = append(lbls, lbl)
+						}
+					}
+					if len(c) > 0 {
+						choices = c
+						choiceLabels = lbls
+						reqKey = k
+						fieldKey = propKey
+						break
 					}
 				}
 			}
+		} else if len(schema) > 0 {
+			for _, sKey := range sortedMapKeys(schema, k, "approval_choice") {
+				if sKey == "type" || sKey == "properties" || sKey == "required" {
+					continue
+				}
+				fieldMap, ok := schema[sKey].(map[string]any)
+				if !ok {
+					continue
+				}
+				enumSchema, ok := fieldMap["enumSchema"].(map[string]any)
+				if !ok {
+					continue
+				}
+				if t, _ := enumSchema["title"].(string); t != "" && title == "" {
+					title = t
+				}
+				if c := extractStringSlice(enumSchema["enumList"]); len(c) > 0 {
+					choices = c
+					choiceLabels = extractStringSlice(enumSchema["enumNames"])
+					reqKey = k
+					fieldKey = sKey
+					break
+				}
+			}
+		}
+		if len(choices) > 0 {
+			break
 		}
 	}
-	return prompt, choices
+	if title == "" {
+		title = metaTitle
+	}
+	if reqKey == "" {
+		reqKey = "approval_choice"
+	}
+	if fieldKey == "" {
+		fieldKey = "approval_choice"
+	}
+	if len(choiceLabels) != len(choices) {
+		choiceLabels = nil
+	}
+	return prompt, title, reqKey, fieldKey, choices, choiceLabels
 }
 
 func extractToolErrorText(blocks []ContentBlock) string {
@@ -422,8 +582,10 @@ func DecodeResult(res *CallToolResult, out any) error {
 	if out == nil || res == nil {
 		return nil
 	}
-	if len(bytes.TrimSpace(res.StructuredContent)) > 0 && string(bytes.TrimSpace(res.StructuredContent)) != "null" {
-		if err := json.Unmarshal(res.StructuredContent, out); err == nil {
+	var scErr error
+	if sc := bytes.TrimSpace(res.StructuredContent); len(sc) > 0 && string(sc) != "null" {
+		scErr = json.Unmarshal(sc, out)
+		if scErr == nil {
 			return nil
 		}
 	}
@@ -437,7 +599,7 @@ func DecodeResult(res *CallToolResult, out any) error {
 		}
 		return json.Unmarshal([]byte(txt), out)
 	}
-	return nil
+	return scErr
 }
 
 func structToMap(v any) (map[string]any, error) {

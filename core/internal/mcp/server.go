@@ -341,13 +341,21 @@ type labelsCacheEntry struct {
 }
 
 type pendingGmailApproval struct {
+	AccountID     string
 	AccountEmail  string
 	Endpoint      string
 	ToolName      string
 	Arguments     map[string]any
 	RequestState  string
+	RequestKey    string
+	FieldKey      string
 	PromptMessage string
+	QuestionTitle string
 	Choices       []string
+	ChoiceLabels  []string
+	MaxBodyChars  int
+	OnlyLatest    bool
+	LatestCount   int
 	ExpiresAt     time.Time
 }
 

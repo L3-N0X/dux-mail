@@ -175,6 +175,134 @@ func TestClientInputRequiredAndResumeTopLevelParams(t *testing.T) {
 	}
 }
 
+func TestClientLiveWrappedInputRequiredResult(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		params := req["params"].(map[string]any)
+		w.Header().Set("Content-Type", "application/json")
+
+		toolName, _ := params["name"].(string)
+		rs, _ := params["requestState"].(string)
+		if rs != "" {
+			ir, _ := params["inputResponses"].(map[string]any)
+			ac, _ := ir["approval_choice"].(map[string]any)
+			content, _ := ac["content"].(map[string]any)
+			if content["approval_choice"] == "ALLOW_TOOL_ALWAYS" {
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + mustJSON(req["id"]) + `,"result":{"structuredContent":{"id":"th-live-1","messageCount":1}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + mustJSON(req["id"]) + `,"result":{"structuredContent":{"threads":[{"id":"th-live-1"}]}}}`))
+			return
+		}
+
+		wrapped := map[string]any{
+			"inputRequiredResult": map[string]any{
+				"resultType":   "RESULT_TYPE_INPUT_REQUIRED",
+				"requestState": "opaque-live-state-123",
+				"metadata": map[string]any{
+					"isConfirmation": true,
+					"title":          "Use this data?",
+				},
+				"inputRequests": map[string]any{
+					"approval_choice": map[string]any{
+						"elicitRequest": map[string]any{
+							"message": `This agent wants to read **"External Subject"** from an external user. Do you want to allow this?`,
+							"requestedSchema": map[string]any{
+								"approval_choice": map[string]any{
+									"enumSchema": map[string]any{
+										"enumList":  []string{"ALLOW_ONCE", "ALLOW_RESOURCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"},
+										"enumNames": []string{"Allow once", "Always allow for this email", "Always allow this tool", "Don't allow"},
+										"singleSelect": map[string]any{
+											"defaultItem": "DENY_ONCE",
+										},
+										"title": "Allow this app to use " + toolName + " for this email?",
+									},
+								},
+							},
+							"requiredFields": []string{"approval_choice"},
+						},
+					},
+				},
+			},
+		}
+
+		if toolName == "search_threads" {
+			// Live Google /mcp/v1 puts wrapped JSON in both structuredContent and content[0].text.
+			b, _ := json.Marshal(wrapped)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + mustJSON(req["id"]) + `,"result":{"structuredContent":` + string(b) + `,"content":[{"type":"text","text":` + mustJSON(string(b)) + `}]}}`))
+			return
+		}
+
+		// Also verify fallback when only content[0].text carries inputRequiredResult.
+		b, _ := json.Marshal(wrapped)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + mustJSON(req["id"]) + `,"result":{"content":[{"type":"text","text":` + mustJSON(string(b)) + `}]}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. SearchThreads triggers live wrapped inputRequiredResult via structuredContent.
+	_, err = c.SearchThreads(context.Background(), SearchThreadsParams{Query: "in:inbox"})
+	var ireq *InputRequiredError
+	if !errors.As(err, &ireq) {
+		t.Fatalf("expected *InputRequiredError from SearchThreads, got %v", err)
+	}
+	wantChoices := []string{"ALLOW_ONCE", "ALLOW_RESOURCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"}
+	wantLabels := []string{"Allow once", "Always allow for this email", "Always allow this tool", "Don't allow"}
+	if ireq.RequestState != "opaque-live-state-123" ||
+		ireq.RequestKey != "approval_choice" ||
+		ireq.FieldKey != "approval_choice" ||
+		ireq.QuestionTitle != "Allow this app to use search_threads for this email?" ||
+		!slices.Equal(ireq.Choices, wantChoices) ||
+		!slices.Equal(ireq.ChoiceLabels, wantLabels) ||
+		!strings.Contains(ireq.PromptMessage, "External Subject") {
+		t.Fatalf("unexpected SearchThreads InputRequiredError: %+v", ireq)
+	}
+
+	resSearch, err := c.ResumeTool(context.Background(), ireq.ToolName, ireq.Arguments, ireq.RequestState, map[string]any{
+		ireq.RequestKey: map[string]any{
+			"action":  "accept",
+			"content": map[string]any{ireq.FieldKey: "ALLOW_ONCE"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ResumeTool search_threads failed: %v", err)
+	}
+	var sr SearchThreadsResponse
+	if err := DecodeResult(resSearch, &sr); err != nil || len(sr.Threads) != 1 || sr.Threads[0].ID != "th-live-1" {
+		t.Fatalf("decoded SearchThreadsResponse = %+v, err=%v", sr, err)
+	}
+
+	// 2. GetThread parses wrapped inputRequiredResult from content[0].text too.
+	_, err = c.GetThread(context.Background(), "th-live-1", "PLAIN_TEXT")
+	var ireq2 *InputRequiredError
+	if !errors.As(err, &ireq2) {
+		t.Fatalf("expected *InputRequiredError from GetThread, got %v", err)
+	}
+	resThread, err := c.ResumeTool(context.Background(), ireq2.ToolName, ireq2.Arguments, ireq2.RequestState, map[string]any{
+		ireq2.RequestKey: map[string]any{
+			"action":  "accept",
+			"content": map[string]any{ireq2.FieldKey: "ALLOW_TOOL_ALWAYS"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ResumeTool get_thread failed: %v", err)
+	}
+	var th Thread
+	if err := DecodeResult(resThread, &th); err != nil || th.ID != "th-live-1" {
+		t.Fatalf("decoded Thread = %+v, err=%v", th, err)
+	}
+
+	// 3. DecodeResult surfaces StructuredContent error when Content has no JSON fallback.
+	if err := DecodeResult(&CallToolResult{StructuredContent: json.RawMessage(`"not-an-object"`)}, &th); err == nil {
+		t.Fatal("expected DecodeResult to return StructuredContent unmarshal error when Content is empty")
+	}
+}
+
 func TestClientHTTPErrorAndGoogleErrorMeta(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any

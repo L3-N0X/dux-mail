@@ -681,7 +681,9 @@ func (s *Server) allTools() []toolSpec {
 				if err != nil {
 					return nil, err
 				}
-				out["securityNotice"] = untrustedEmailNotice
+				if st, _ := out["status"].(string); st != "approval_required" && st != "denied" {
+					out["securityNotice"] = untrustedEmailNotice
+				}
 				return out, nil
 			},
 		},
@@ -740,14 +742,46 @@ func (s *Server) allTools() []toolSpec {
 					}(idx, ref)
 				}
 				wg.Wait()
-				if firstErr != nil {
+				var (
+					resolved          []map[string]any
+					approvalsRequired []map[string]any
+				)
+				for _, item := range threads {
+					if item == nil {
+						continue
+					}
+					if st, _ := item["status"].(string); st == "approval_required" {
+						approvalsRequired = append(approvalsRequired, item)
+					} else {
+						resolved = append(resolved, item)
+					}
+				}
+				if firstErr != nil && len(resolved) == 0 && len(approvalsRequired) == 0 {
 					return nil, firstErr
 				}
-				return map[string]any{
+				if len(resolved) == 0 && len(approvalsRequired) > 0 && firstErr == nil {
+					return map[string]any{
+						"status":            "approval_required",
+						"count":             0,
+						"threads":           []map[string]any{},
+						"approvalsRequired": approvalsRequired,
+					}, nil
+				}
+				if resolved == nil {
+					resolved = []map[string]any{}
+				}
+				out := map[string]any{
 					"securityNotice": untrustedEmailNotice,
-					"count":          len(threads),
-					"threads":        threads,
-				}, nil
+					"count":          len(resolved),
+					"threads":        resolved,
+				}
+				if len(approvalsRequired) > 0 {
+					out["approvalsRequired"] = approvalsRequired
+				}
+				if firstErr != nil {
+					out["partialError"] = firstErr.Error()
+				}
+				return out, nil
 			},
 		},
 		{
@@ -996,17 +1030,17 @@ func (s *Server) allTools() []toolSpec {
 	if s.gmailBackend != GmailBackendLegacy {
 		tools = append(tools, toolSpec{
 			Name:        "confirm_gmail_action",
-			Description: "Complete or deny a paused Gmail MCP confirmation (returned as status='approval_required' with an approvalToken by send_email, reply_thread, or forward_thread when the MCP host does not support form elicitation).",
+			Description: "Complete or deny a paused Gmail MCP confirmation (returned as status='approval_required' or in approvalsRequired with an approvalToken by send/reply/forward, read/search under DATA_PROTECTION_POLICY, drafts, or triage when the MCP host does not support form elicitation).",
 			InputSchema: schemaObj(map[string]any{
 				"approvalToken": propStr("The single-use approvalToken returned by the paused tool call."),
 				"decision": map[string]any{
 					"type":        "string",
-					"enum":        []string{"approve", "deny", "allow_always"},
-					"description": "Whether the user approved or denied the action.",
+					"enum":        []string{"approve", "deny", "allow_always", "allow_resource_always", "allow_tool_always", "allow_audience_always"},
+					"description": "User decision ('approve', 'deny', 'allow_always', 'allow_resource_always', 'allow_tool_always', or 'allow_audience_always'; exact choice enums from choices are also accepted).",
 				},
 			}, "approvalToken", "decision"),
-			Annotations: sendAnn,
-			minMode:     ModeFull,
+			Annotations: draftAnn,
+			minMode:     ModeReadOnly,
 			handler:     s.confirmGmailActionHandler,
 		})
 	}

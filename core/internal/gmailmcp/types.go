@@ -296,8 +296,9 @@ type CallToolResult struct {
 	Meta              map[string]any  `json:"_meta,omitempty"`
 }
 
-// InputRequiredError indicates the upstream Google MCP server paused a sensitive
-// call (such as send_message, reply, or forward) awaiting human confirmation.
+// InputRequiredError indicates the upstream Google MCP server paused a call
+// (such as send_message, reply, forward, or DATA_PROTECTION_POLICY reads)
+// awaiting human confirmation.
 type InputRequiredError struct {
 	AccountID     string
 	AccountEmail  string
@@ -307,7 +308,11 @@ type InputRequiredError struct {
 	RequestState  string
 	InputRequests map[string]any
 	PromptMessage string
+	QuestionTitle string
+	RequestKey    string
+	FieldKey      string
 	Choices       []string
+	ChoiceLabels  []string
 }
 
 func (e *InputRequiredError) Error() string {
