@@ -17,9 +17,16 @@ import (
 )
 
 func TestClientJSONSSEAndEmptyResponses(t *testing.T) {
-	var seenProto, seenSession, seenInitCap, seenCallCap string
+	var seenProto, seenSession, seenInitCap, seenCallCap, seenMetaProto string
+	var seenMethods, seenNames []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenProto = r.Header.Get("MCP-Protocol-Version")
+		if m := r.Header.Get("Mcp-Method"); m != "" {
+			seenMethods = append(seenMethods, m)
+		}
+		if n := r.Header.Get("Mcp-Name"); n != "" {
+			seenNames = append(seenNames, n)
+		}
 		var req map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Fatal(err)
@@ -34,6 +41,9 @@ func TestClientJSONSSEAndEmptyResponses(t *testing.T) {
 				}
 			}
 			if meta, _ := params["_meta"].(map[string]any); meta != nil {
+				if pv, _ := meta["io.modelcontextprotocol/protocolVersion"].(string); pv != "" {
+					seenMetaProto = pv
+				}
 				if caps, _ := meta["io.modelcontextprotocol/clientCapabilities"].(map[string]any); caps != nil {
 					if _, ok := caps["elicitation"]; ok {
 						seenCallCap = "form"
@@ -46,7 +56,11 @@ func TestClientJSONSSEAndEmptyResponses(t *testing.T) {
 		case "initialize":
 			w.Header().Set("Mcp-Session-Id", "sess-abc")
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + mustJSON(req["id"]) + `,"result":{"protocolVersion":"2025-06-18"}}`))
+			// Simulate a Stateless HTTP 2026-07-28 server returning -32601 for initialize.
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + mustJSON(req["id"]) + `,"error":{"code":-32601,"message":"Method not supported"}}`))
+		case "tools/list":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + mustJSON(req["id"]) + `,"result":{"tools":[{"name":"search_threads","description":"search"}]}}`))
 		case "tools/call":
 			params := req["params"].(map[string]any)
 			switch params["name"] {
@@ -67,24 +81,34 @@ func TestClientJSONSSEAndEmptyResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Initialize(context.Background()); err != nil {
-		t.Fatalf("Initialize: %v", err)
+	initRaw, err := c.Initialize(context.Background())
+	if err != nil || string(initRaw) != "{}" {
+		t.Fatalf("Initialize (-32601 stateless no-op): raw=%s err=%v", initRaw, err)
 	}
-	if seenProto != ProtocolVersion || seenInitCap != "form" {
+	if seenProto != "2026-07-28" || seenInitCap != "form" {
 		t.Fatalf("proto=%q initCap=%q", seenProto, seenInitCap)
+	}
+
+	tools, err := c.ListTools(context.Background())
+	if err != nil || len(tools) != 1 || tools[0].Name != "search_threads" {
+		t.Fatalf("ListTools = %+v, err=%v", tools, err)
 	}
 
 	sr, err := c.SearchThreads(context.Background(), SearchThreadsParams{Query: "is:unread"})
 	if err != nil {
 		t.Fatalf("SearchThreads empty SSE: %v", err)
 	}
-	if len(sr.Threads) != 0 || seenSession != "sess-abc" || seenCallCap != "form" {
-		t.Fatalf("threads=%v seenSession=%q callCap=%q", sr.Threads, seenSession, seenCallCap)
+	if len(sr.Threads) != 0 || seenSession != "sess-abc" || seenCallCap != "form" || seenMetaProto != "2026-07-28" {
+		t.Fatalf("threads=%v seenSession=%q callCap=%q metaProto=%q", sr.Threads, seenSession, seenCallCap, seenMetaProto)
 	}
 
 	labels, err := c.ListLabels(context.Background())
 	if err != nil || len(labels) != 1 || labels[0].Name != "Work" {
 		t.Fatalf("ListLabels = %+v, err=%v", labels, err)
+	}
+	if !slices.Equal(seenMethods, []string{"initialize", "tools/list", "tools/call", "tools/call"}) ||
+		!slices.Equal(seenNames, []string{"search_threads", "list_labels"}) {
+		t.Fatalf("SEP-2243 headers: methods=%v names=%v", seenMethods, seenNames)
 	}
 }
 

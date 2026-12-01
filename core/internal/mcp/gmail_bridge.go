@@ -2710,6 +2710,9 @@ func (s *Server) resumeInteractiveRaw(
 		inputResponses := buildInputResponses(reqKey, fieldKey, action, choice)
 		res, rerr := cli.ResumeTool(ctx, cur.ToolName, cur.Arguments, cur.RequestState, inputResponses)
 		if isDeny {
+			if rerr == nil && cur.ToolName == "search_threads" && res != nil {
+				return res, false, nil
+			}
 			if rerr != nil && !isUserDeniedMCPError(rerr) {
 				var nextReq *gmailmcp.InputRequiredError
 				if !errors.As(rerr, &nextReq) {
@@ -3056,6 +3059,17 @@ func (s *Server) confirmGmailActionHandler(ctx context.Context, args map[string]
 		return nil, rerr
 	}
 	if isDeny {
+		if entry.ToolName == "search_threads" && res != nil {
+			out, ferr := s.formatResumedGmailResult(ctx, agentAcct, entry.ToolName, entry.Arguments, res, gmailResumeFormatOpts{
+				MaxBodyChars: entry.MaxBodyChars,
+				OnlyLatest:   entry.OnlyLatest,
+				LatestCount:  entry.LatestCount,
+			})
+			if ferr == nil {
+				out["status"] = "denied"
+				return out, nil
+			}
+		}
 		return map[string]any{
 			"status":       "denied",
 			"accountEmail": agentAcct.Email,

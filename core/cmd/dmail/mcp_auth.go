@@ -500,9 +500,6 @@ func runMCPAuthTest(c *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.Email, err)
 		}
-		if _, err := cli.Initialize(ctx); err != nil {
-			return fmt.Errorf("%s initialize (%s): %w", acct.Email, resolvedEP, err)
-		}
 		tools, err := cli.ListTools(ctx)
 		if err != nil {
 			return fmt.Errorf("%s tools/list (%s): %w", acct.Email, resolvedEP, err)

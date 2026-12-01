@@ -71,7 +71,7 @@ type rpcEnvelope struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
-func (c *Client) postRPC(ctx context.Context, method string, params any) (json.RawMessage, error) {
+func (c *Client) postRPC(ctx context.Context, method, toolName string, params any) (json.RawMessage, error) {
 	id := c.reqSeq.Add(1)
 	payload, err := json.Marshal(rpcRequest{
 		JSONRPC: "2.0",
@@ -93,6 +93,10 @@ func (c *Client) postRPC(ctx context.Context, method string, params any) (json.R
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", ProtocolVersion)
+	req.Header.Set("Mcp-Method", method)
+	if toolName != "" {
+		req.Header.Set("Mcp-Name", toolName)
+	}
 
 	c.sessionMu.Lock()
 	if c.sessionID != "" {
@@ -239,13 +243,30 @@ func hintForMessage(status int, msg string) string {
 	}
 }
 
-// Initialize sends an MCP `initialize` handshake to the upstream server.
+func (c *Client) baseMeta() map[string]any {
+	caps := map[string]any{}
+	if !c.IsSelfMode() {
+		caps["elicitation"] = map[string]any{"form": map[string]any{}}
+	}
+	return map[string]any{
+		"io.modelcontextprotocol/protocolVersion": ProtocolVersion,
+		"io.modelcontextprotocol/clientInfo": map[string]any{
+			"name":    "dux-mail",
+			"version": "phase2",
+		},
+		"io.modelcontextprotocol/clientCapabilities": caps,
+	}
+}
+
+// Initialize sends an MCP `initialize` handshake when targeting pre-2026-07-28
+// servers; Stateless HTTP `2026-07-28` servers return -32601 which is treated
+// as a clean stateless no-op.
 func (c *Client) Initialize(ctx context.Context) (json.RawMessage, error) {
 	caps := map[string]any{}
 	if !c.IsSelfMode() {
 		caps["elicitation"] = map[string]any{"form": map[string]any{}}
 	}
-	return c.postRPC(ctx, "initialize", map[string]any{
+	raw, err := c.postRPC(ctx, "initialize", "", map[string]any{
 		"protocolVersion": ProtocolVersion,
 		"capabilities":    caps,
 		"clientInfo": map[string]any{
@@ -253,21 +274,22 @@ func (c *Client) Initialize(ctx context.Context) (json.RawMessage, error) {
 			"version": "phase2",
 		},
 	})
+	if err != nil {
+		var mcpErr *MCPError
+		if errors.As(err, &mcpErr) && mcpErr.Code == -32601 {
+			return json.RawMessage("{}"), nil
+		}
+		return nil, err
+	}
+	return raw, nil
 }
 
 // ListTools queries the upstream server's exposed tool catalog.
 func (c *Client) ListTools(ctx context.Context) ([]ToolDescriptor, error) {
-	var params any
-	if !c.IsSelfMode() {
-		params = map[string]any{
-			"_meta": map[string]any{
-				"io.modelcontextprotocol/clientCapabilities": map[string]any{
-					"elicitation": map[string]any{"form": map[string]any{}},
-				},
-			},
-		}
+	params := map[string]any{
+		"_meta": c.baseMeta(),
 	}
-	raw, err := c.postRPC(ctx, "tools/list", params)
+	raw, err := c.postRPC(ctx, "tools/list", "", params)
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +320,7 @@ func (c *Client) callTool(ctx context.Context, name string, args map[string]any,
 	params := map[string]any{
 		"name":      name,
 		"arguments": args,
+		"_meta":     c.baseMeta(),
 	}
 	if requestState != "" {
 		params["requestState"] = requestState
@@ -305,15 +328,8 @@ func (c *Client) callTool(ctx context.Context, name string, args map[string]any,
 	if len(inputResponses) > 0 {
 		params["inputResponses"] = inputResponses
 	}
-	if !c.IsSelfMode() {
-		params["_meta"] = map[string]any{
-			"io.modelcontextprotocol/clientCapabilities": map[string]any{
-				"elicitation": map[string]any{"form": map[string]any{}},
-			},
-		}
-	}
 
-	raw, err := c.postRPC(ctx, "tools/call", params)
+	raw, err := c.postRPC(ctx, "tools/call", name, params)
 	if c.onToolCall != nil {
 		c.onToolCall(name)
 	}

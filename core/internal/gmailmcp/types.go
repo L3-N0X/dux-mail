@@ -17,7 +17,7 @@ const (
 	// (25 tools; omits direct send/reply/forward and sensitive label ops).
 	EndpointV1Self = "https://gmailmcp.googleapis.com/mcp/v1self"
 	// ProtocolVersion is the MCP protocol version negotiated with gmailmcp.
-	ProtocolVersion = "2025-06-18"
+	ProtocolVersion = "2026-07-28"
 )
 
 // ResolveEndpoint converts "", "v1", "v1self"/"self", or an explicit URL
