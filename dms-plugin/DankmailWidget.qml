@@ -854,17 +854,58 @@ PluginComponent {
                             width: parent.width
                             spacing: Theme.groupedListGap
 
-                            StyledText {
+                            Column {
                                 visible: !root.daemonConnected
                                 width: parent.width
-                                text: I18n.trFor("dankmailUnread", "Dux Mail is stopped. Click the title above to start it.")
-                                font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.surfaceVariantText
-                                wrapMode: Text.WordWrap
+                                spacing: Theme.spacingS
+
+                                StyledText {
+                                    width: parent.width
+                                    text: I18n.trFor("dankmailUnread", "Dux Mail is stopped. Click the title above to start it.")
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: Theme.surfaceVariantText
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                StyledText {
+                                    width: parent.width
+                                    text: I18n.trFor("dankmailUnread", "Not installed yet? Install dux-mail (paru -S dux-mail or from source) and run: systemctl --user enable --now dmail")
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: Theme.surfaceVariantText
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                DButton {
+                                    variant: "tonal"
+                                    iconName: "menu_book"
+                                    text: I18n.trFor("dankmailUnread", "Install & setup guide")
+                                    onClicked: Qt.openUrlExternally("https://github.com/arqueon/dux-mail#installation")
+                                }
+                            }
+
+                            Column {
+                                visible: root.daemonConnected && root.accounts.length === 0 && root.requestError === ""
+                                width: parent.width
+                                spacing: Theme.spacingS
+
+                                StyledText {
+                                    width: parent.width
+                                    text: I18n.trFor("dankmailUnread", "No accounts configured yet. Open Dux Mail to add Gmail (Client 1 OAuth), Microsoft Graph, or IMAP accounts — and set up Client 2 in Settings → AI / MCP if you use dmail mcp.")
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: Theme.surfaceVariantText
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                DButton {
+                                    variant: "tonal"
+                                    iconName: "open_in_new"
+                                    text: I18n.trFor("dankmailUnread", "Open Dux Mail")
+                                    onClicked: root.toggleApp()
+                                }
                             }
 
                             StyledText {
-                                visible: root.daemonConnected && root.threads.length === 0 && root.requestError === ""
+                                visible: root.daemonConnected && root.accounts.length > 0 && root.threads.length === 0 && root.requestError === ""
                                 width: parent.width
                                 text: root.mailboxView === "starred" ? I18n.trFor("dankmailUnread", "No starred mail.") : root.mailboxView === "drafts" ? I18n.trFor("dankmailUnread", "No drafts.") : I18n.trFor("dankmailUnread", "No mail in the inbox.")
                                 font.pixelSize: Theme.fontSizeSmall

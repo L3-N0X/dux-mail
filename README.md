@@ -16,7 +16,7 @@
 | Surface | What it is | Requires |
 |---|---|---|
 | **Dux Mail** (desktop app) | Standalone mail-triage desktop app: `dmail` daemon, CLI (`dmail list`, `dmail send`, …), and Quickshell UI. Works on any Wayland compositor or headlessly over SSH. | Go, Quickshell (UI optional) |
-| **Dux Mail Unread** (bar plugin) | Optional Dux Shell / DankMaterialShell bar widget (unread capsules, filterable account dots, Inbox/Starred/Drafts triage popout) connected to `dmail`. | Dux Shell ≥ 2.0 + `dux-mail` |
+| **Dux Mail** (Dux Shell plugin, id `dankmailUnread`) | Optional Dux Shell / DankMaterialShell bar widget (unread capsules, filterable account dots, Inbox/Starred/Drafts triage popout) connected to `dmail`. | Dux Shell ≥ 2.0 + `dux-mail` |
 | **`dmail mcp`** (MCP server) | Native JSON-RPC 2.0 `stdio` Model Context Protocol server exposing 32 mail tools to Claude Code, Gemini/Antigravity, Codex, OpenCode, and other local agents without browser automation or OAuth token exposure. | `dmail` binary |
 
 Plugin source lives in [`dms-plugin/`](dms-plugin). On Arch Linux, install `dux-mail` and optionally `dms-shell-plugin-dux-mail` (both transparently replace the former `dankmail` packages and migrate existing `~/.config/dankmail`, `~/.local/share/dankmail`, and keyring credentials automatically).
@@ -176,6 +176,14 @@ dmail label delete "Auto/Shopping"     # asks first; --yes to skip. Mail is neve
 
 ## 📦 Installation
 
+> **Installing only the Dux Shell plugin?** The bar widget is only a frontend over `dmail`'s local socket (`$XDG_RUNTIME_DIR/duxmail.sock`) — it cannot sync mail by itself. Install **`dux-mail`** first (via AUR or from source below) and start `systemctl --user enable --now dmail`. A built-in startup check will notify you if `dmail` is missing.
+
+### Dependencies
+
+- **Runtime (`dmail` + desktop UI):** `quickshell`, `xdg-utils`, and optionally `gnome-keyring` (or another Secret Service provider; falls back to `0600` local files if unavailable).
+- **Building from source:** **Go ≥ 1.25**, `git`, and `make`.
+- **Optional headless CLI helpers (AUR packages install these automatically as needed):** `systemctl --user` for background daemon startup.
+
 ### Arch Linux (AUR)
 
 ```bash
@@ -191,7 +199,7 @@ systemctl --user enable --now dmail
 paru -S dms-shell-plugin-dux-mail
 ```
 
-Enable **Dux Mail Unread** in DMS Settings → Plugins and add it to the bar. Existing user copies in `~/.config/DankMaterialShell/plugins/dankmailUnread` take precedence over `/etc/xdg/quickshell/dms-plugins/dankmailUnread`.
+Enable **Dux Mail** (id `dankmailUnread`) in DMS Settings → Plugins and add it to the bar. Existing user copies in `~/.config/DankMaterialShell/plugins/dankmailUnread` take precedence over `/etc/xdg/quickshell/dms-plugins/dankmailUnread`.
 
 ### From Source
 

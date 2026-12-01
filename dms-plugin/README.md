@@ -3,45 +3,40 @@
 This directory contains the **Dux Shell / DankMaterialShell bar companion for
 [Dux Mail](https://github.com/arqueon/dux-mail)** (formerly `dankmail`). **Dux Mail** is a complete multi-account Linux mail application (supporting Gmail, Microsoft Graph, and IMAP/SMTP) with a native Go background daemon, a Quickshell desktop interface (labels, snooze, search, attachments, and a rich Markdown/HTML composer), a full CLI, and a built-in `dmail mcp` server supporting Google's official Workspace Gmail MCP gateway (`gmailmcp.googleapis.com`).
 
-While the Dux Mail desktop app and `dmail` daemon are installed separately (for example, via the `dux-mail` package), this plugin (`dankmailUnread` / **Dux Mail Unread**) brings Dux Mail into your Dux Shell panel with live unread counts, compact filterable per-account dots with unread tooltips, an Inbox/Starred/Drafts triage popout (up to 20 recent entries), triage actions, compose and sync controls, do-not-disturb status, and quick shortcuts into Dux Mail's quick reply and rich draft editor. Mail sync, storage, account state, MCP agent tools, and mutations remain owned by the `dmail` daemon.
+While the Dux Mail desktop app and `dmail` daemon are installed separately (for example, via the `dux-mail` package), this plugin (**Dux Mail**, internal ID `dankmailUnread`) brings Dux Mail into your Dux Shell panel with live unread counts, compact filterable per-account dots with unread tooltips, an Inbox/Starred/Drafts triage popout (up to 20 recent entries), triage actions, compose and sync controls, do-not-disturb status, and quick shortcuts into Dux Mail's quick reply and rich draft editor. Mail sync, storage, account state, MCP agent tools, and mutations remain owned by the `dmail` daemon.
 
-## Requirements
+## Requirements & Dependencies
 
-- Dux Shell (DankMaterialShell) 2.0.0 or later.
-- Dux Mail (`dux-mail`) installed and configured, including the `dmail` daemon.
-- At least one mail account configured in Dux Mail.
+If you install only this plugin from the Dux Shell plugin browser, `StartupCheck.qml` checks for `dmail` on startup and blocks activation with setup instructions until `dux-mail` is installed:
+
+- **Dux Shell / DankMaterialShell:** `>= 2.0.0`
+- **Dux Mail (`dux-mail`):** `dmail` binary on `PATH` (or `~/.local/bin/dmail`) with `systemctl --user enable --now dmail` running
+- **Runtime dependencies for `dux-mail`:** `quickshell`, `xdg-utils`, and optionally `gnome-keyring` / Secret Service
+- **Build dependencies (if compiling from source):** `go >= 1.25`, `git`, `make`
+- **Mail accounts:** configured in Dux Mail (see **Account Setup vs. Gmail MCP** below)
 
 ## Installation
 
-Install **Dux Mail Unread** from the Dux Shell plugin browser. The
-registry entry points to this `dms-plugin/` directory in the main `dux-mail`
-repository, so plugin and daemon development stay together.
-
-On Arch Linux, you can instead install the AUR package:
+Install **Dux Mail** from the Dux Shell plugin browser (or `paru -S dms-shell-plugin-dux-mail` on Arch Linux alongside `paru -S dux-mail`). The registry entry points to this `dms-plugin/` directory in the main `dux-mail` repository, so plugin and daemon development stay together.
 
 ```sh
-paru -S dms-shell-plugin-dux-mail
+# Install Dux Mail + runtime dependencies on Arch Linux (AUR):
+paru -S dux-mail dms-shell-plugin-dux-mail
+systemctl --user enable --now dmail
 ```
 
-(Upgrading from `dms-shell-plugin-dankmail` replaces the legacy package automatically while preserving your `dankmailUnread` bar placement and settings.)
+*(Upgrading from `dms-shell-plugin-dankmail` replaces the legacy package automatically while preserving your `dankmailUnread` bar placement and settings.)*
 
-This installs the companion in DMS's system plugin directory (`/etc/xdg/quickshell/dms-plugins/dankmailUnread`). An existing
-user-installed copy takes precedence; move that copy out of
-`~/.config/DankMaterialShell/plugins/` if you want to use the packaged version.
-Enable **Dux Mail Unread** in DMS Settings → Plugins and add it to the bar.
+The AUR plugin package installs to DMS's system plugin directory (`/etc/xdg/quickshell/dms-plugins/dankmailUnread`). An existing user-installed copy takes precedence; move that copy out of `~/.config/DankMaterialShell/plugins/` if you want to use the packaged version. Enable **Dux Mail** in DMS Settings → Plugins and add it to the bar.
 
-For a local checkout, install or link this directory as the plugin source:
+For a source install:
 
 ```sh
+git clone https://github.com/arqueon/dux-mail && cd dux-mail
+make build
+make install PREFIX=~/.local
+make install-systemd PREFIX=~/.local
 make install-dms-plugin
-# or symlink directly for development:
-ln -s /path/to/dux-mail/dms-plugin \
-  ~/.config/DankMaterialShell/plugins/dankmailUnread
-```
-
-Then enable `dankmailUnread` in DMS and make sure the user service is running:
-
-```sh
 systemctl --user enable --now dmail
 ```
 

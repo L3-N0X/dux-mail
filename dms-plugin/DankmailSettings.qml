@@ -9,7 +9,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: I18n.trFor("dankmailUnread", "Dux Mail Unread")
+        text: I18n.trFor("dankmailUnread", "Dux Mail")
         font.pixelSize: Theme.fontSizeLarge
         font.weight: Font.Medium
         color: Theme.surfaceText
@@ -65,7 +65,7 @@ PluginSettings {
                 }
 
                 StyledText {
-                    text: I18n.trFor("dankmailUnread", "Accounts & Gmail MCP setup")
+                    text: I18n.trFor("dankmailUnread", "Setup: install, accounts & Gmail MCP")
                     font.pixelSize: Theme.fontSizeMedium
                     font.weight: Font.Medium
                     color: Theme.surfaceText
@@ -79,7 +79,7 @@ PluginSettings {
 
                 StyledText {
                     width: parent.width
-                    text: I18n.trFor("dankmailUnread", "1. Desktop mail accounts (Client 1)")
+                    text: I18n.trFor("dankmailUnread", "1. Install Dux Mail (dmail) & dependencies")
                     font.pixelSize: Theme.fontSizeSmall
                     font.weight: Font.Medium
                     color: Theme.surfaceText
@@ -88,7 +88,7 @@ PluginSettings {
 
                 StyledText {
                     width: parent.width
-                    text: I18n.trFor("dankmailUnread", "Configure your Gmail, Microsoft Graph, or IMAP accounts inside the Dux Mail app (Add account) or via dmail account setup google + dmail account add google. For Gmail desktop sync, keep “Use this client for an AI-powered agent” unchecked.")
+                    text: I18n.trFor("dankmailUnread", "This plugin cannot work without the Dux Mail app (dmail daemon). Runtime dependencies: quickshell, xdg-utils, and optional gnome-keyring (source builds also need go >= 1.25 and git). Arch/AUR: paru -S dux-mail && systemctl --user enable --now dmail. From source: git clone https://github.com/arqueon/dux-mail && cd dux-mail && make build && make install PREFIX=~/.local && make install-systemd && systemctl --user enable --now dmail.")
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.surfaceVariantText
                     wrapMode: Text.WordWrap
@@ -101,7 +101,29 @@ PluginSettings {
 
                 StyledText {
                     width: parent.width
-                    text: I18n.trFor("dankmailUnread", "2. AI agents / dmail mcp (Client 2)")
+                    text: I18n.trFor("dankmailUnread", "2. Desktop mail accounts (Client 1 OAuth)")
+                    font.pixelSize: Theme.fontSizeSmall
+                    font.weight: Font.Medium
+                    color: Theme.surfaceText
+                    wrapMode: Text.WordWrap
+                }
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.trFor("dankmailUnread", "Open Dux Mail (Add account) or run dmail account setup google + dmail account add google. For Gmail desktop sync, create a Desktop OAuth client with “Use this client for an AI-powered agent” unchecked. Microsoft Graph and IMAP/SMTP accounts are configured here too.")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: Theme.spacingXS
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.trFor("dankmailUnread", "3. AI agents / dmail mcp (Client 2 OAuth)")
                     font.pixelSize: Theme.fontSizeSmall
                     font.weight: Font.Medium
                     color: Theme.primary
@@ -120,6 +142,13 @@ PluginSettings {
             Flow {
                 width: parent.width
                 spacing: Theme.spacingS
+
+                DButton {
+                    variant: "tonal"
+                    iconName: "download"
+                    text: I18n.trFor("dankmailUnread", "Install & dependencies")
+                    onClicked: Qt.openUrlExternally("https://github.com/arqueon/dux-mail#installation")
+                }
 
                 DButton {
                     variant: "tonal"

@@ -98,9 +98,6 @@
   "Dux Mail": {
     "Dux Mail": "Dux Mail"
   },
-  "Dux Mail Unread": {
-    "Dux Mail Unread": "Dux Mail Unread"
-  },
   "Draft": {
     "Draft": "Borrador"
   },
@@ -116,20 +113,47 @@
   "No drafts.": {
     "No drafts.": "No hay borradores."
   },
-  "Accounts & Gmail MCP setup": {
-    "Accounts & Gmail MCP setup": "Configuración de cuentas y Gmail MCP"
+  "Dux Mail (dmail) is required": {
+    "Dux Mail (dmail) is required": "Se requiere Dux Mail (dmail)"
   },
-  "1. Desktop mail accounts (Client 1)": {
-    "1. Desktop mail accounts (Client 1)": "1. Cuentas de correo de escritorio (Cliente 1)"
+  "This plugin needs the Dux Mail desktop app (dmail daemon). Install via AUR (paru -S dux-mail) or from source (github.com/arqueon/dux-mail), enable the daemon (systemctl --user enable --now dmail), and re-enable this plugin. Runtime dependencies: quickshell, xdg-utils, optional gnome-keyring (source builds also need go and git).": {
+    "This plugin needs the Dux Mail desktop app (dmail daemon). Install via AUR (paru -S dux-mail) or from source (github.com/arqueon/dux-mail), enable the daemon (systemctl --user enable --now dmail), and re-enable this plugin. Runtime dependencies: quickshell, xdg-utils, optional gnome-keyring (source builds also need go and git).": "Este plugin necesita la aplicación de escritorio Dux Mail (daemon dmail). Instálala desde AUR (paru -S dux-mail) o desde el código fuente (github.com/arqueon/dux-mail), activa el daemon (systemctl --user enable --now dmail) y vuelve a habilitar el plugin. Dependencias en ejecución: quickshell, xdg-utils y opcionalmente gnome-keyring (para compilar también necesitas go y git)."
   },
-  "Configure your Gmail, Microsoft Graph, or IMAP accounts inside the Dux Mail app (Add account) or via dmail account setup google + dmail account add google. For Gmail desktop sync, keep “Use this client for an AI-powered agent” unchecked.": {
-    "Configure your Gmail, Microsoft Graph, or IMAP accounts inside the Dux Mail app (Add account) or via dmail account setup google + dmail account add google. For Gmail desktop sync, keep “Use this client for an AI-powered agent” unchecked.": "Configura tus cuentas de Gmail, Microsoft Graph o IMAP en la aplicación Dux Mail (Añadir cuenta) o con dmail account setup google + dmail account add google. Para la sincronización de escritorio en Gmail, deja desmarcada «Usar este cliente para un agente potenciado por IA»."
+  "Not installed yet? Install dux-mail (paru -S dux-mail or from source) and run: systemctl --user enable --now dmail": {
+    "Not installed yet? Install dux-mail (paru -S dux-mail or from source) and run: systemctl --user enable --now dmail": "¿Aún no está instalado? Instala dux-mail (paru -S dux-mail o desde el código fuente) y ejecuta: systemctl --user enable --now dmail"
   },
-  "2. AI agents / dmail mcp (Client 2)": {
-    "2. AI agents / dmail mcp (Client 2)": "2. Agentes de IA / dmail mcp (Cliente 2)"
+  "Install & setup guide": {
+    "Install & setup guide": "Guía de instalación y configuración"
+  },
+  "No accounts configured yet. Open Dux Mail to add Gmail (Client 1 OAuth), Microsoft Graph, or IMAP accounts — and set up Client 2 in Settings → AI / MCP if you use dmail mcp.": {
+    "No accounts configured yet. Open Dux Mail to add Gmail (Client 1 OAuth), Microsoft Graph, or IMAP accounts — and set up Client 2 in Settings → AI / MCP if you use dmail mcp.": "Aún no hay cuentas configuradas. Abre Dux Mail para añadir cuentas Gmail (OAuth Cliente 1), Microsoft Graph o IMAP — y configura el Cliente 2 en Ajustes → IA / MCP si usas dmail mcp."
+  },
+  "Open Dux Mail": {
+    "Open Dux Mail": "Abrir Dux Mail"
+  },
+  "Setup: install, accounts & Gmail MCP": {
+    "Setup: install, accounts & Gmail MCP": "Configuración: instalación, cuentas y Gmail MCP"
+  },
+  "1. Install Dux Mail (dmail) & dependencies": {
+    "1. Install Dux Mail (dmail) & dependencies": "1. Instalar Dux Mail (dmail) y dependencias"
+  },
+  "This plugin cannot work without the Dux Mail app (dmail daemon). Runtime dependencies: quickshell, xdg-utils, and optional gnome-keyring (source builds also need go >= 1.25 and git). Arch/AUR: paru -S dux-mail && systemctl --user enable --now dmail. From source: git clone https://github.com/arqueon/dux-mail && cd dux-mail && make build && make install PREFIX=~/.local && make install-systemd && systemctl --user enable --now dmail.": {
+    "This plugin cannot work without the Dux Mail app (dmail daemon). Runtime dependencies: quickshell, xdg-utils, and optional gnome-keyring (source builds also need go >= 1.25 and git). Arch/AUR: paru -S dux-mail && systemctl --user enable --now dmail. From source: git clone https://github.com/arqueon/dux-mail && cd dux-mail && make build && make install PREFIX=~/.local && make install-systemd && systemctl --user enable --now dmail.": "Este plugin no funciona sin la app Dux Mail (daemon dmail). Dependencias en ejecución: quickshell, xdg-utils y opcionalmente gnome-keyring (para compilar también necesitas go >= 1.25 y git). Arch/AUR: paru -S dux-mail && systemctl --user enable --now dmail. Desde el código fuente: git clone https://github.com/arqueon/dux-mail && cd dux-mail && make build && make install PREFIX=~/.local && make install-systemd && systemctl --user enable --now dmail."
+  },
+  "2. Desktop mail accounts (Client 1 OAuth)": {
+    "2. Desktop mail accounts (Client 1 OAuth)": "2. Cuentas de correo de escritorio (OAuth Cliente 1)"
+  },
+  "Open Dux Mail (Add account) or run dmail account setup google + dmail account add google. For Gmail desktop sync, create a Desktop OAuth client with “Use this client for an AI-powered agent” unchecked. Microsoft Graph and IMAP/SMTP accounts are configured here too.": {
+    "Open Dux Mail (Add account) or run dmail account setup google + dmail account add google. For Gmail desktop sync, create a Desktop OAuth client with “Use this client for an AI-powered agent” unchecked. Microsoft Graph and IMAP/SMTP accounts are configured here too.": "Abre Dux Mail (Añadir cuenta) o ejecuta dmail account setup google + dmail account add google. Para sincronización de escritorio en Gmail, crea un cliente OAuth Desktop con «Usar este cliente para un agente potenciado por IA» desmarcada. Las cuentas Microsoft Graph e IMAP/SMTP también se configuran aquí."
+  },
+  "3. AI agents / dmail mcp (Client 2 OAuth)": {
+    "3. AI agents / dmail mcp (Client 2 OAuth)": "3. Agentes de IA / dmail mcp (OAuth Cliente 2)"
   },
   "For Gmail, Google requires a second Desktop OAuth client with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.": {
     "For Gmail, Google requires a second Desktop OAuth client with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.": "Para Gmail, Google exige un segundo cliente OAuth Desktop con «Usar este cliente para un agente potenciado por IA» marcada y Gmail MCP Service (gmailmcp.googleapis.com) habilitado (sirve el mismo proyecto de Google Cloud, sin facturación). Ejecuta dmail mcp auth setup --client-json <archivo>, dmail mcp auth login y dmail mcp auth test — o abre Ajustes → IA / MCP en Dux Mail. Las cuentas Microsoft Graph e IMAP funcionan automáticamente sin segundo cliente OAuth."
+  },
+  "Install & dependencies": {
+    "Install & dependencies": "Instalación y dependencias"
   },
   "Gmail accounts guide": {
     "Gmail accounts guide": "Guía de cuentas Gmail"
