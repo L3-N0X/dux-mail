@@ -98,7 +98,7 @@ PluginComponent {
 
     // Row chrome: account strip width matches the app's TriageWindow;
     // the avatar is ~28 px (iconSizeMedium is only 20, too small here).
-    readonly property int accountStripWidth: 6
+    readonly property real accountStripWidth: Theme.spacingXS + Theme.spacingXXS
     readonly property real avatarSize: Theme.iconSizeLarge - Theme.spacingXS
 
     readonly property string socketPath: {
@@ -631,8 +631,8 @@ PluginComponent {
         }
     }
 
-    popoutWidth: 440
-    popoutHeight: 520
+    popoutWidth: Theme.listItemHeight * 8
+    popoutHeight: Theme.listItemHeight * 9 + Theme.spacingL
     popoutContent: Component {
         PopoutComponent {
             id: popout
@@ -1011,7 +1011,7 @@ PluginComponent {
                                                         id: countBadgeLabel
                                                         anchors.centerIn: parent
                                                         text: String(senderRow.senderInfo.count)
-                                                        font.pixelSize: Theme.fontSizeSmall - 1
+                                                        font.pixelSize: Theme.fontSizeXSmall
                                                         font.weight: Font.Medium
                                                         color: Theme.surfaceVariantText
                                                         maximumLineCount: 1

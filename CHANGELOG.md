@@ -2,6 +2,16 @@
 
 All notable changes to **Dux Mail** (`dux-mail`, formerly **DankMail** — `dmail` daemon, `dmail mcp` server, Quickshell UI, and the `dankmailUnread` / **Dux Mail Unread** Dux Shell companion) are documented in this file.
 
+## [0.7.1] - 2026-11-30
+
+### Added — About Page & Daemon Build Metadata
+- Added [SettingsAboutPage.qml](quickshell/Modals/SettingsAboutPage.qml), General/About tabs and `Escape` shortcut in `SettingsModal.qml`, and an info (`ⓘ`) action button in `TriageWindow.qml` top bar, with complete `en`, `es`, and `pt` translations.
+- Exposed `Commit` and `BuildTime` in `DaemonStatus` (`system.status` IPC and HTTP `/status`) alongside `Version`, `apiVersion`, IPC capabilities, account count, and one-click diagnostics copy.
+
+### Fixed — Dux Shell Plugin Theme Compliance (`dankmailUnread`)
+- Replaced hardcoded pixel sizes (`Theme.fontSizeSmall - 1`, `accountStripWidth`, `popoutWidth`, `popoutHeight`) in `dms-plugin/DankmailWidget.qml` with DMS 2.0 `Theme` tokens (`Theme.fontSizeXSmall`, `Theme.spacingXS + Theme.spacingXXS`, `Theme.listItemHeight * 8`, `Theme.listItemHeight * 9 + Theme.spacingL`).
+- Refined `dms-plugin/plugin.json` (`0.7.1`) description to lead with the bar widget while highlighting the required Dux Mail multi-account desktop app.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added — Official Google Workspace Gmail MCP Gateway (Phase 2)

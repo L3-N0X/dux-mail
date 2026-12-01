@@ -1,8 +1,8 @@
 {
   "id": "dankmailUnread",
   "name": "Dux Mail Unread",
-  "description": "Bar companion for Dux Mail, a full multi-account Linux mail app (Gmail, Microsoft Graph, IMAP/SMTP) with Go daemon, Quickshell UI, labels, rich Markdown/HTML compose, and native MCP server. Shows unread count, per-account filter dots, and an Inbox/Starred/Drafts triage popout; requires Dux Mail (dmail) installed separately.",
-  "version": "0.7.0",
+  "description": "Bar unread badge, per-account filter dots, and Inbox/Starred/Drafts triage popout — companion widget that requires the full Dux Mail desktop app (multi-account Gmail, Microsoft Graph & IMAP/SMTP client with Go daemon, Quickshell UI, rich composer, and native MCP server).",
+  "version": "0.7.1",
   "author": "arqueon",
   "type": "widget",
   "capabilities": [
