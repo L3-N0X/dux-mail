@@ -353,6 +353,9 @@ func collectMCPAuthStatus(cfg *config.Config) (mcpAuthStatusReport, error) {
 }
 
 func collectMCPAuthStatusWithDB(ctx context.Context, cfg *config.Config, existingDB *ent.Client) (mcpAuthStatusReport, error) {
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
 	creds, err := oauth.ResolveGoogleAgentClient(oauth.ClientCreds{}, cfg.GoogleAgentClientID, cfg.GoogleAgentClientSecret)
 	clientReady := err == nil && creds.ClientID != "" && creds.ClientSecret != ""
 
@@ -461,12 +464,22 @@ func runMCPAuthStatus(_ *cobra.Command, _ []string) error {
 	return nil
 }
 
-func runMCPAuthTest(c *cobra.Command, args []string) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
+type mcpAuthTestResult struct {
+	AccountID string `json:"accountId"`
+	Email     string `json:"email"`
+	Endpoint  string `json:"endpoint"`
+	Tools     int    `json:"tools"`
+	Labels    int    `json:"labels"`
+	LatencyMs int64  `json:"latencyMs"`
+	Latency   string `json:"latency,omitempty"`
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+}
+
+func testMCPConnectivity(ctx context.Context, cfg *config.Config, accountRef, epOverride string) ([]mcpAuthTestResult, error) {
+	if cfg == nil {
+		cfg = &config.Config{}
 	}
-	epOverride, _ := c.Flags().GetString("endpoint")
 	if epOverride == "auto" {
 		epOverride = ""
 	}
@@ -480,10 +493,9 @@ func runMCPAuthTest(c *cobra.Command, args []string) error {
 	var targets []oauth.AgentAccount
 	all, err := gw.Accounts()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(args) == 1 {
-		ref := strings.TrimSpace(args[0])
+	if ref := strings.TrimSpace(accountRef); ref != "" {
 		for _, a := range all {
 			if a.AccountID == ref || strings.EqualFold(a.Email, ref) {
 				targets = append(targets, a)
@@ -491,40 +503,102 @@ func runMCPAuthTest(c *cobra.Command, args []string) error {
 			}
 		}
 		if len(targets) == 0 {
-			return fmt.Errorf("no authorized Gmail MCP account matches %q (run 'dmail mcp auth login')", ref)
+			return nil, fmt.Errorf("no authorized Gmail MCP account matches %q (run 'dmail mcp auth login')", ref)
 		}
 	} else {
 		targets = all
 	}
 	if len(targets) == 0 {
-		return fmt.Errorf("no authorized Gmail MCP accounts found; run 'dmail mcp auth setup' and 'dmail mcp auth login'")
+		return nil, fmt.Errorf("no authorized Gmail MCP accounts found; configure Client 2 and authorize at least one Gmail account first")
+	}
+
+	results := make([]mcpAuthTestResult, 0, len(targets))
+	for _, t := range targets {
+		start := time.Now()
+		cli, acct, resolvedEP, err := gw.ClientFor(ctx, t.Email, epOverride)
+		if err != nil {
+			results = append(results, mcpAuthTestResult{
+				AccountID: t.AccountID,
+				Email:     t.Email,
+				Endpoint:  t.Endpoint,
+				LatencyMs: time.Since(start).Milliseconds(),
+				OK:        false,
+				Error:     fmt.Sprintf("%s: %v", t.Email, err),
+			})
+			continue
+		}
+		tools, err := cli.ListTools(ctx)
+		if err != nil {
+			results = append(results, mcpAuthTestResult{
+				AccountID: acct.AccountID,
+				Email:     acct.Email,
+				Endpoint:  gmailmcp.EndpointName(resolvedEP),
+				LatencyMs: time.Since(start).Milliseconds(),
+				OK:        false,
+				Error:     fmt.Sprintf("%s tools/list (%s): %v", acct.Email, resolvedEP, err),
+			})
+			continue
+		}
+		labels, err := cli.ListLabels(ctx)
+		if err != nil {
+			results = append(results, mcpAuthTestResult{
+				AccountID: acct.AccountID,
+				Email:     acct.Email,
+				Endpoint:  gmailmcp.EndpointName(resolvedEP),
+				LatencyMs: time.Since(start).Milliseconds(),
+				OK:        false,
+				Error:     fmt.Sprintf("%s list_labels (%s): %v", acct.Email, resolvedEP, err),
+			})
+			continue
+		}
+		elapsed := time.Since(start)
+		results = append(results, mcpAuthTestResult{
+			AccountID: acct.AccountID,
+			Email:     acct.Email,
+			Endpoint:  gmailmcp.EndpointName(resolvedEP),
+			Tools:     len(tools),
+			Labels:    len(labels),
+			LatencyMs: elapsed.Milliseconds(),
+			Latency:   elapsed.Round(time.Millisecond).String(),
+			OK:        true,
+		})
+	}
+	return results, nil
+}
+
+func runMCPAuthTest(c *cobra.Command, args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	epOverride, _ := c.Flags().GetString("endpoint")
+	ref := ""
+	if len(args) == 1 {
+		ref = args[0]
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	for _, t := range targets {
-		start := time.Now()
-		cli, acct, resolvedEP, err := gw.ClientFor(ctx, t.Email, epOverride)
-		if err != nil {
-			return fmt.Errorf("%s: %w", t.Email, err)
-		}
-		tools, err := cli.ListTools(ctx)
-		if err != nil {
-			return fmt.Errorf("%s tools/list (%s): %w", acct.Email, resolvedEP, err)
-		}
-		labels, err := cli.ListLabels(ctx)
-		if err != nil {
-			return fmt.Errorf("%s list_labels (%s): %w", acct.Email, resolvedEP, err)
+	results, err := testMCPConnectivity(ctx, cfg, ref, epOverride)
+	if err != nil {
+		return err
+	}
+	for _, r := range results {
+		if !r.OK {
+			return fmt.Errorf("%s", r.Error)
 		}
 		fmt.Printf("OK %-32s endpoint=%-6s tools=%d labels=%d latency=%s\n",
-			acct.Email, gmailmcp.EndpointName(resolvedEP), len(tools), len(labels), time.Since(start).Round(time.Millisecond))
+			r.Email, r.Endpoint, r.Tools, r.Labels, r.Latency)
 	}
 	return nil
 }
 
-func runMCPAuthLogout(ref string) error {
+func deleteMCPAgentCredentials(ref string) error {
 	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return fmt.Errorf("account email or id is required")
+	}
 	id := ref
 	if acct, ok, _ := oauth.FindAgentAccountByEmail(ref); ok {
 		id = acct.AccountID
@@ -535,7 +609,14 @@ func runMCPAuthLogout(ref string) error {
 	}
 	_ = keyring.Delete(id, keyring.KeyAgentOAuthToken)
 	_ = keyring.Delete(id, keyring.KeyAgentOAuthClient)
-	fmt.Printf("Removed AI-agent MCP credentials for %s (desktop mail account untouched).\n", ref)
+	return nil
+}
+
+func runMCPAuthLogout(ref string) error {
+	if err := deleteMCPAgentCredentials(ref); err != nil {
+		return err
+	}
+	fmt.Printf("Removed AI-agent MCP credentials for %s (desktop mail account untouched).\n", strings.TrimSpace(ref))
 	return nil
 }
 

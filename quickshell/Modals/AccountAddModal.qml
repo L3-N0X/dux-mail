@@ -25,6 +25,8 @@ FloatingWindow {
     color: Theme.surface
     visible: false
 
+    signal openMCPSettingsRequested
+
     property string selectedProvider: "" // "" | "gmail" | "microsoft" | "imap"
     property int wizardStep: 0
     property string flowError: ""
@@ -485,7 +487,7 @@ FloatingWindow {
                                 color: Theme.primary
                             }
                             StyledText {
-                                text: I18n.tr("Desktop mail client only (Client 1)", "account wizard")
+                                text: I18n.tr("Desktop mail client (Client 1) — AI agents use Client 2", "account wizard")
                                 font.weight: Font.Medium
                                 color: Theme.surfaceText
                             }
@@ -493,10 +495,20 @@ FloatingWindow {
 
                         StyledText {
                             Layout.fillWidth: true
-                            text: I18n.tr("When creating this Desktop OAuth client in Google Cloud Console (Google Auth Platform → Clients), leave “Use this client for an AI-powered agent” unchecked — that checkbox is in Google Cloud Console, not inside Dux Mail. For AI agents via dmail mcp, configure a second Desktop client under Settings → AI / MCP.", "account wizard")
+                            text: I18n.tr("This wizard sets up Client 1 for reading and sending Gmail in Dux Mail. In Google Cloud Console (Google Auth Platform → Clients), leave “Use this client for an AI-powered agent” unchecked. Only if you also connect AI agents via dmail mcp, set up Client 2 afterwards in Settings → AI / MCP.", "account wizard")
                             font.pixelSize: Theme.fontSizeSmall
                             color: Theme.surfaceTextMedium
                             wrapMode: Text.WordWrap
+                        }
+
+                        DankButton {
+                            text: I18n.tr("Open AI / MCP setup (Client 2)", "account wizard")
+                            iconName: "smart_toy"
+                            buttonHeight: 30
+                            horizontalPadding: Theme.spacingM
+                            backgroundColor: Theme.withAlpha(Theme.primary, 0.14)
+                            textColor: Theme.primary
+                            onClicked: modal.openMCPSettingsRequested()
                         }
                     }
                 }
@@ -1009,6 +1021,57 @@ FloatingWindow {
                     text: I18n.tr("Syncing has started. New mail will appear shortly.", "account wizard")
                     color: Theme.surfaceTextMedium
                     wrapMode: Text.WordWrap
+                }
+
+                StyledRect {
+                    visible: modal.selectedProvider === "gmail"
+                    Layout.fillWidth: true
+                    implicitHeight: doneMcpCol.implicitHeight + Theme.spacingM * 2
+                    color: Theme.surfaceContainerHigh
+                    border.width: 1
+                    border.color: Theme.outlineLight
+                    radius: Theme.cornerRadius
+
+                    ColumnLayout {
+                        id: doneMcpCol
+                        anchors.fill: parent
+                        anchors.margins: Theme.spacingM
+                        spacing: Theme.spacingS
+
+                        RowLayout {
+                            spacing: Theme.spacingS
+                            DankIcon {
+                                name: "smart_toy"
+                                size: Theme.iconSizeSmall
+                                color: Theme.primary
+                            }
+                            StyledText {
+                                text: I18n.tr("Optional next step: connect AI agents (Client 2 / MCP)", "account wizard")
+                                font.weight: Font.Medium
+                                color: Theme.surfaceText
+                            }
+                        }
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            text: (DankMailService.mcpStatus && DankMailService.mcpStatus.agentClientConfigured)
+                                ? I18n.tr("Client 2 is already saved. If you want AI agents (dmail mcp) to access this Gmail account, authorize it now in Settings → AI / MCP.", "account wizard")
+                                : I18n.tr("If you only read mail in Dux Mail, you are done. To also connect AI agents via dmail mcp, set up Client 2 now in Settings → AI / MCP.", "account wizard")
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceTextMedium
+                            wrapMode: Text.WordWrap
+                        }
+
+                        DankButton {
+                            text: I18n.tr("Set up AI / MCP (Client 2)", "account wizard")
+                            iconName: "smart_toy"
+                            buttonHeight: 32
+                            horizontalPadding: Theme.spacingM
+                            backgroundColor: Theme.withAlpha(Theme.primary, 0.14)
+                            textColor: Theme.primary
+                            onClicked: modal.openMCPSettingsRequested()
+                        }
+                    }
                 }
 
                 Item {

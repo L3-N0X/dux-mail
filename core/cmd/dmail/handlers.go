@@ -721,9 +721,6 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	srv.Register("system.status", func(ctx context.Context, _ map[string]any) (any, error) {
 		return server.BuildStatus(ctx, deps)
 	})
-	srv.Register("mcp.status", func(ctx context.Context, _ map[string]any) (any, error) {
-		return collectMCPAuthStatusWithDB(ctx, d.cfg, d.db)
-	})
 	srv.Register("system.sync", func(ctx context.Context, p map[string]any) (any, error) {
 		engine := d.currentEngine()
 		if engine == nil {

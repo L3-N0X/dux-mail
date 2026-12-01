@@ -24,10 +24,12 @@ type flowRegistry struct {
 }
 
 type pendingFlow struct {
-	flow  *oauth.Flow
-	creds oauth.ClientCreds
-	// kind selects the finisher on complete: "gmail" or "microsoft".
-	kind string
+	flow     *oauth.Flow
+	creds    oauth.ClientCreds
+	// kind selects the finisher on complete: "gmail", "microsoft", or "gmail-mcp".
+	kind     string
+	scopes   []string
+	endpoint string
 }
 
 func newFlowRegistry() *flowRegistry {
@@ -48,10 +50,52 @@ func readUserFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+func parseClientCredsParams(p map[string]any) (oauth.ClientCreds, error) {
+	explicit := oauth.ClientCreds{}
+	explicit.ClientID, _ = p["clientId"].(string)
+	explicit.ClientSecret, _ = p["clientSecret"].(string)
+	// Accept downloaded client_secret_*.json content directly…
+	if raw, _ := p["clientJson"].(string); raw != "" {
+		parsed, err := oauth.ParseClientJSON([]byte(raw))
+		if err != nil {
+			return oauth.ClientCreds{}, err
+		}
+		return parsed, nil
+	}
+	// …or a path to that file (picked or dropped in the GUI).
+	if path, _ := p["clientJsonPath"].(string); path != "" {
+		raw, err := readUserFile(path)
+		if err != nil {
+			return oauth.ClientCreds{}, err
+		}
+		parsed, err := oauth.ParseClientJSON(raw)
+		if err != nil {
+			return oauth.ClientCreds{}, fmt.Errorf("%s: %w", path, err)
+		}
+		return parsed, nil
+	}
+	return oauth.ClientCreds{
+		ClientID:     strings.TrimSpace(explicit.ClientID),
+		ClientSecret: strings.TrimSpace(explicit.ClientSecret),
+	}, nil
+}
+
 func (r *flowRegistry) register(f *oauth.Flow, creds oauth.ClientCreds, kind string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.flows[f.State()] = &pendingFlow{flow: f, creds: creds, kind: kind}
+}
+
+func (r *flowRegistry) registerAgent(f *oauth.Flow, creds oauth.ClientCreds, scopes []string, endpoint string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flows[f.State()] = &pendingFlow{
+		flow:     f,
+		creds:    creds,
+		kind:     "gmail-mcp",
+		scopes:   append([]string(nil), scopes...),
+		endpoint: endpoint,
+	}
 }
 
 func (r *flowRegistry) take(state string) (*pendingFlow, bool) {
@@ -93,29 +137,9 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 	})
 
 	srv.Register("accounts.gmail.start", func(ctx context.Context, p map[string]any) (any, error) {
-		explicit := oauth.ClientCreds{}
-		explicit.ClientID, _ = p["clientId"].(string)
-		explicit.ClientSecret, _ = p["clientSecret"].(string)
-		// The wizard may hand over the downloaded client_secret_*.json
-		// verbatim instead of the individual fields (dcal parity).
-		if raw, _ := p["clientJson"].(string); raw != "" {
-			parsed, err := oauth.ParseClientJSON([]byte(raw))
-			if err != nil {
-				return nil, err
-			}
-			explicit = parsed
-		}
-		// …or a path to that file (picked or dropped in the GUI).
-		if path, _ := p["clientJsonPath"].(string); path != "" {
-			raw, err := readUserFile(path)
-			if err != nil {
-				return nil, err
-			}
-			parsed, err := oauth.ParseClientJSON(raw)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
-			}
-			explicit = parsed
+		explicit, err := parseClientCredsParams(p)
+		if err != nil {
+			return nil, err
 		}
 		var accts []string
 		if d.db != nil {

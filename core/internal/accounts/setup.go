@@ -67,7 +67,7 @@ func GmailSetupSteps() []SetupStep {
 			Description: "On the Clients page click \"Create client\" (in older consoles: Credentials → Create credentials → OAuth client ID), choose \"Desktop app\", and create it. Leave \"Use this client for an AI-powered agent\" UNCHECKED for this human desktop mail client, then copy or download the JSON for the next step.",
 			URL:         "https://console.cloud.google.com/auth/clients",
 			URLLabel:    "Open Clients page",
-			Note:        "Application type must be \"Desktop app\" — NOT a service account, API key, or web application. Using dmail mcp with AI agents on Gmail? You must configure BOTH: keep this regular Desktop client for reading/triaging mail, then create a second Desktop client with \"Use this client for an AI-powered agent\" checked and run \"dmail mcp auth setup\" (see \"dmail mcp auth guide\").",
+			Note:        "Application type must be \"Desktop app\" — NOT a service account, API key, or web application. Using dmail mcp with AI agents on Gmail? Finish adding your mail account here first (Client 1), then create a second Desktop client with \"Use this client for an AI-powered agent\" checked and configure it in Settings → AI / MCP (or run \"dmail mcp auth setup\" / \"dmail mcp auth guide\").",
 		},
 		{
 			Title:       "Publish the app (skip the 7-day token expiry)",

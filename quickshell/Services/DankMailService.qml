@@ -385,7 +385,11 @@ Singleton {
         case "accounts.changed":
             refreshAccounts();
             refreshLabels(false);
+            refreshMCPStatus();
             refreshDebounce.restart();
+            break;
+        case "mcp.changed":
+            refreshMCPStatus();
             break;
         case "labels.changed":
             refreshLabels(false);
@@ -562,6 +566,75 @@ Singleton {
             if (resp.error || !resp.result)
                 return;
             mcpStatus = resp.result;
+        });
+    }
+
+    function _googleClientParams(clientId, clientSecret, jsonPath) {
+        if (jsonPath && jsonPath.trim() !== "") {
+            return {
+                "clientJsonPath": jsonPath.trim()
+            };
+        }
+        if (clientId && clientId.trim().startsWith("{")) {
+            return {
+                "clientJson": clientId
+            };
+        }
+        if ((clientId && clientId.trim() !== "") || (clientSecret && clientSecret.trim() !== "")) {
+            return {
+                "clientId": (clientId || "").trim(),
+                "clientSecret": (clientSecret || "").trim()
+            };
+        }
+        return {};
+    }
+
+    function setupMCPAgentClient(clientId, clientSecret, jsonPath, callback) {
+        const params = _googleClientParams(clientId, clientSecret, jsonPath);
+        sendRequest("mcp.auth.setup", params, resp => {
+            if (!resp.error && resp.result)
+                mcpStatus = resp.result;
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
+    }
+
+    function startMCPAuthFlow(callback) {
+        sendRequest("mcp.auth.start", {}, resp => {
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
+    }
+
+    function completeMCPAuthFlow(state, callback) {
+        sendRequest("mcp.auth.complete", {
+            "state": state
+        }, resp => {
+            if (!resp.error && resp.result && resp.result.status)
+                mcpStatus = resp.result.status;
+            else if (!resp.error)
+                refreshMCPStatus();
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
+    }
+
+    function testMCPAuth(email, callback) {
+        const params = email && email.trim() !== "" ? { "email": email.trim() } : {};
+        sendRequest("mcp.auth.test", params, resp => {
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
+    }
+
+    function logoutMCPAuth(ref, callback) {
+        sendRequest("mcp.auth.logout", {
+            "ref": ref
+        }, resp => {
+            if (!resp.error && resp.result)
+                mcpStatus = resp.result;
+            if (callback)
+                callback(resp.error ? resp : resp.result);
         });
     }
 
@@ -1148,21 +1221,7 @@ Singleton {
     // is detected and forwarded for the daemon to parse. Passing empty
     // arguments uses the daemon's resolved reusable OAuth client.
     function startGmailFlow(clientId, clientSecret, jsonPath, callback) {
-        let params = {};
-        if (jsonPath && jsonPath.trim() !== "") {
-            params = {
-                "clientJsonPath": jsonPath.trim()
-            };
-        } else if (clientId && clientId.trim().startsWith("{")) {
-            params = {
-                "clientJson": clientId
-            };
-        } else if ((clientId && clientId.trim() !== "") || (clientSecret && clientSecret.trim() !== "")) {
-            params = {
-                "clientId": (clientId || "").trim(),
-                "clientSecret": (clientSecret || "").trim()
-            };
-        }
+        const params = _googleClientParams(clientId, clientSecret, jsonPath);
         sendRequest("accounts.gmail.start", params, resp => callback(resp.error ? resp : resp.result));
     }
 

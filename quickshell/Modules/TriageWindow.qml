@@ -491,6 +491,10 @@ FloatingWindow {
 
     AccountAddModal {
         id: accountModal
+        onOpenMCPSettingsRequested: {
+            accountModal.hide();
+            settingsModal.showMCP();
+        }
     }
 
     SettingsModal {

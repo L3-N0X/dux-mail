@@ -20,6 +20,11 @@ FloatingWindow {
 
     signal addAccountRequested
 
+    onVisibleChanged: {
+        if (!visible)
+            mcpPage.cancelPendingAuth();
+    }
+
     property int currentTab: 0
     readonly property var s: DankMailService.settingsData
 
@@ -630,6 +635,7 @@ FloatingWindow {
         }
 
         SettingsMCPPage {
+            id: mcpPage
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: modal.currentTab === 1

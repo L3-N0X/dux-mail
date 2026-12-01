@@ -45,24 +45,19 @@ If you have not already configured human desktop mail in Dux Mail, also follow [
    - Open **Google Auth Platform → Clients** (<https://console.cloud.google.com/auth/clients>) → **+ Create client** → **Desktop app** (for example `"Dux Mail Agent MCP"`). Do **not** edit or reuse Client 1.
    - Check **"Use this client for an AI-powered agent"** (Spanish UI: *"Usar este cliente para un agente potenciado por IA"*).
    - Download the `client_secret_*.json` file immediately.
-5. **Save the agent OAuth client in Dux Mail** (stored only on `provider/google-agent` and never shared with desktop REST):
-   ```bash
-   dmail mcp auth setup --client-json ~/Downloads/agent_client_secret.json
-   ```
-6. **Authorize each Gmail account for AI-agent MCP** (runs PKCE consent and resolves your address via OIDC `userinfo`, without calling Gmail REST; accepts the *"Google hasn't verified this app"* prompt via **Advanced → Go to ... (unsafe)**):
-   ```bash
-   dmail mcp auth login
-   # On headless machines / SSH (e.g. sinope):
-   dmail mcp auth login --no-browser
-   ```
-   Optional flags:
-   - `--scopes full|draft|readonly` (`full` default; `draft` omits `gmail.send`; `readonly` requests `gmail.readonly`)
-   - `--endpoint auto|v1|v1self`
-7. **Verify configuration and live upstream connectivity** *(or check live Client 2 and per-account status inside Dux Mail under **Settings → AI / MCP**)*:
-   ```bash
-   dmail mcp auth status
-   dmail mcp auth test
-   ```
+5. **Save Client 2 and authorize each Gmail account**:
+   - **Desktop app (GUI):** open **Settings → AI / MCP**, import your Client 2 `client_secret_*.json` (or paste its ID & Secret), click **Save Client 2**, then click **Authorize Gmail account** and finish with **Test connection**.
+   - **CLI / SSH / headless hosts:** run:
+     ```bash
+     dmail mcp auth setup --client-json ~/Downloads/agent_client_secret.json
+     dmail mcp auth login   # once per Gmail account (--no-browser on SSH/headless hosts)
+     dmail mcp auth status
+     dmail mcp auth test
+     ```
+     Optional `login` flags:
+     - `--scopes full|draft|readonly` (`full` default; `draft` omits `gmail.send`; `readonly` requests `gmail.readonly`)
+     - `--endpoint auto|v1|v1self`
+     - `dmail mcp auth login` resolves your address via OIDC `userinfo` without calling Gmail REST, and accepts the *"Google hasn't verified this app"* prompt via **Advanced → Go to ... (unsafe)**.
 
 ## Interactive (`/mcp/v1`) vs Headless (`/mcp/v1self` + `--no-daemon`)
 

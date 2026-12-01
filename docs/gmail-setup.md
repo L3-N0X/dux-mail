@@ -76,15 +76,13 @@ If you connect Gmail accounts to `dmail mcp` (Claude Code, Gemini CLI / Antigrav
    - `https://www.googleapis.com/auth/gmail.labels`
    *(If this is a separate project, complete Branding, Audience **External**, and **Publish app** without verification here too.)*
 3. On **Clients** (<https://console.cloud.google.com/auth/clients>), create a **second Desktop app** client (for example `"Dux Mail Agent MCP"`) with **"Use this client for an AI-powered agent" checked**, and download its JSON.
-4. Register Client 2 and authorize each Gmail account (stored separately in `provider/google-agent` and `mcp-agent-tokens.json`, never touching Client 1):
+4. Register Client 2 and authorize each Gmail account **directly in the desktop app under Settings → AI / MCP** (import `client_secret_agent.json` and click **Authorize Gmail account**), or via CLI (stored separately in `provider/google-agent` and `mcp-agent-tokens.json`, never touching Client 1):
    ```bash
    dmail mcp auth setup --client-json ~/Downloads/client_secret_agent.json
    dmail mcp auth login   # once per Gmail account (--no-browser on SSH/headless hosts)
    dmail mcp auth status
    dmail mcp auth test
    ```
-
-*(You can also check live Client 2 and per-account MCP readiness inside Dux Mail under **Settings → AI / MCP**.)*
 
 See [Official Google Workspace Gmail MCP Setup](gmail-mcp-setup.md) (or run `dmail mcp auth guide`) for full details on `/mcp/v1` HITL approvals vs. headless `/mcp/v1self --no-daemon`, quotas, and non-Google IMAP/Microsoft accounts.
 

@@ -132,7 +132,7 @@ PluginSettings {
 
                 StyledText {
                     width: parent.width
-                    text: I18n.trFor("dankmailUnread", "For Gmail, Google requires a second Desktop OAuth client in Google Cloud Console (Google Auth Platform → Clients) with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test — or open Settings → AI / MCP inside Dux Mail. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.")
+                    text: I18n.trFor("dankmailUnread", "Optional, set up AFTER adding your Gmail account — only needed if you connect AI agents (dmail mcp) to Gmail. In Google Cloud Console (Google Auth Platform → Clients), create a second Desktop OAuth client with “Use this client for an AI-powered agent” checked and Gmail MCP Service (gmailmcp.googleapis.com) enabled (same Google Cloud project works, with billing disabled). Import its JSON and authorize accounts directly inside Dux Mail under Settings → AI / MCP — or run dmail mcp auth setup --client-json <file>, dmail mcp auth login, and dmail mcp auth test. Microsoft Graph and IMAP accounts work automatically with no second OAuth client.")
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.surfaceVariantText
                     wrapMode: Text.WordWrap
