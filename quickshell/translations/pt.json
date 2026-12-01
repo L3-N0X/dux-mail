@@ -157,6 +157,8 @@
     "Chained actions": "Ações encadeadas",
     "Sync interval": "Intervalo de sincronização",
     "Accounts": "Contas",
+    "AI / MCP (Client 2)": "IA / MCP (Cliente 2)",
+    "Desktop mail accounts (Gmail uses Client 1 OAuth). If you also connect AI agents (dmail mcp) to Gmail, configure the separate Client 2 afterwards in the AI / MCP tab.": "Contas de e-mail de desktop (o Gmail usa OAuth Cliente 1). Se você também conectar agentes de IA (dmail mcp) ao Gmail, configure o Cliente 2 separado depois na aba IA / MCP.",
     "Manage labels": "Gerenciar marcadores"
   },
   "sync interval": {
@@ -293,6 +295,7 @@
     "Unsnooze": "Reativar"
   },
   "account status": {
+    "Google (Client 1)": "Google (Cliente 1)",
     "Sign in required": "Login necessário",
     "Sync paused": "Sincronização pausada",
     "Connected": "Conectada",

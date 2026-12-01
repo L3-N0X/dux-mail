@@ -503,6 +503,7 @@ FloatingWindow {
                 // ---- accounts -----------------------------------------
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: Theme.spacingS
 
                     StyledText {
                         Layout.fillWidth: true
@@ -512,6 +513,19 @@ FloatingWindow {
                         color: Theme.primary
                     }
 
+                    DankButton {
+                        text: I18n.tr("AI / MCP (Client 2)", "settings section")
+                        iconName: "smart_toy"
+                        buttonHeight: 28
+                        horizontalPadding: Theme.spacingM
+                        backgroundColor: Theme.withAlpha(Theme.primary, 0.14)
+                        textColor: Theme.primary
+                        onClicked: {
+                            modal.currentTab = 1;
+                            DankMailService.refreshMCPStatus();
+                        }
+                    }
+
                     DankActionButton {
                         iconName: "person_add"
                         onClicked: {
@@ -519,6 +533,14 @@ FloatingWindow {
                             modal.addAccountRequested();
                         }
                     }
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    text: I18n.tr("Desktop mail accounts (Gmail uses Client 1 OAuth). If you also connect AI agents (dmail mcp) to Gmail, configure the separate Client 2 afterwards in the AI / MCP tab.", "settings section")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceTextMedium
+                    wrapMode: Text.WordWrap
                 }
 
                 Repeater {
@@ -561,7 +583,7 @@ FloatingWindow {
                                 StyledText {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
-                                    text: (acctRow.modelData.type === "gmail" ? "Google" : acctRow.modelData.type === "microsoft" ? "Microsoft" : "IMAP") + " · " + (acctRow.modelData.needsReauth ? I18n.tr("Sign in required", "account status") : acctRow.modelData.lastError ? I18n.tr("Sync paused", "account status") : I18n.tr("Connected", "account status")) + (acctRow.modelData.unread > 0 ? " · " + acctRow.modelData.unread + " " + I18n.tr("unread", "tray tooltip") : "")
+                                    text: (acctRow.modelData.type === "gmail" ? I18n.tr("Google (Client 1)", "account status") : acctRow.modelData.type === "microsoft" ? "Microsoft" : "IMAP") + " · " + (acctRow.modelData.needsReauth ? I18n.tr("Sign in required", "account status") : acctRow.modelData.lastError ? I18n.tr("Sync paused", "account status") : I18n.tr("Connected", "account status")) + (acctRow.modelData.unread > 0 ? " · " + acctRow.modelData.unread + " " + I18n.tr("unread", "tray tooltip") : "")
                                     font.pixelSize: Theme.fontSizeSmall
                                     color: acctRow.modelData.status === "active" ? Theme.surfaceTextMedium : Theme.warning
                                 }
