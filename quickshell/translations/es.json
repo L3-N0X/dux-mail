@@ -424,6 +424,8 @@
     "IPC capabilities": "Capacidades IPC",
     "License & credits": "Licencia y créditos",
     "Dux Mail is free software licensed under GPL-3.0-or-later. Parts of the Quickshell UI and widgets are adapted from Dux Calendar (MIT License, Avenge Media LLC). Bundled fonts keep their respective licenses (Inter and Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).": "Dux Mail es software libre bajo licencia GPL-3.0-or-later. Partes de la interfaz Quickshell y los widgets están adaptadas de Dux Calendar (licencia MIT, Avenge Media LLC). Las fuentes incluidas conservan sus respectivas licencias (Inter y Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).",
-    "View GPL-3.0 license": "Ver licencia GPL-3.0"
+    "View GPL-3.0 license": "Ver licencia GPL-3.0",
+    "OAuth Client ID": "ID de cliente OAuth",
+    "OAuth Client Secret (optional)": "Secreto de cliente OAuth (opcional)"
   }
 }

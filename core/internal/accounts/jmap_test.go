@@ -18,6 +18,8 @@ import (
 
 	"github.com/arqueon/dux-mail/core/ent"
 	"github.com/arqueon/dux-mail/core/internal/keyring"
+	"github.com/arqueon/dux-mail/core/internal/oauth"
+	"golang.org/x/oauth2"
 )
 
 func TestNormalizeJMAPSessionURL(t *testing.T) {
@@ -168,5 +170,44 @@ func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
 	}
 	if res2.Created || res2.AccountID != res.AccountID {
 		t.Fatalf("expected update of existing account, got %+v", res2)
+	}
+
+	// 3. OAuth finish stores endpoints in config and token + client creds in keyring.
+	wantAuth = "Bearer oauth-access-99"
+	res3, err := FinishJMAPOAuth(context.Background(), db, JMAPConfig{
+		SessionURL:    srv.URL + "/jmap/session",
+		OAuthIssuer:   srv.URL,
+		OAuthAuthURL:  srv.URL + "/authorize",
+		OAuthTokenURL: srv.URL + "/token",
+		OAuthScopes:   []string{"urn:ietf:params:jmap:mail", "offline_access"},
+	}, "alice@example.com", oauth.ClientCreds{ClientID: "cid-1", ClientSecret: "csec-1"}, &oauth2.Token{
+		AccessToken:  "oauth-access-99",
+		RefreshToken: "oauth-refresh-99",
+		TokenType:    "Bearer",
+	})
+	if err != nil {
+		t.Fatalf("FinishJMAPOAuth failed: %v", err)
+	}
+	if res3.AccountID != res.AccountID {
+		t.Fatalf("expected OAuth update of existing account, got %+v", res3)
+	}
+	acct3, err := db.Account.Get(context.Background(), uuid.MustParse(res3.AccountID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec3, err := JMAPConfigFromMap(acct3.Config, acct3.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec3.AuthMethod != JMAPAuthOAuth || dec3.OAuthAuthURL != srv.URL+"/authorize" || dec3.OAuthTokenURL != srv.URL+"/token" {
+		t.Fatalf("unexpected OAuth JMAPConfig: %+v", dec3)
+	}
+	loadedTok, err := oauth.LoadToken(res3.AccountID)
+	if err != nil || loadedTok.RefreshToken != "oauth-refresh-99" {
+		t.Fatalf("loaded OAuth token = %+v, err=%v", loadedTok, err)
+	}
+	loadedCreds, err := oauth.LoadClientCreds(res3.AccountID)
+	if err != nil || loadedCreds.ClientID != "cid-1" {
+		t.Fatalf("loaded OAuth creds = %+v, err=%v", loadedCreds, err)
 	}
 }

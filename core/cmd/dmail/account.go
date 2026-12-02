@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/oauth2"
 	"golang.org/x/term"
 
 	"github.com/arqueon/dux-mail/core/config"
@@ -103,11 +104,14 @@ func accountCmd() *cobra.Command {
 	}
 	addJMAP.Flags().String("preset", "", "provider preset: stalwart|fastmail|custom")
 	addJMAP.Flags().String("server", "", "JMAP server URL or session endpoint (e.g. https://mail.example.com)")
-	addJMAP.Flags().String("auth", "", "authentication method: basic|bearer (default basic)")
+	addJMAP.Flags().String("auth", "", "authentication method: basic|bearer|oauth (default basic)")
 	addJMAP.Flags().String("username", "", "login username for Basic auth if different from the email")
 	addJMAP.Flags().String("account-id", "", "optional JMAP accountId override (auto-discovered by default)")
 	addJMAP.Flags().String("webmail", "", "optional webmail URL for browser links")
 	addJMAP.Flags().Bool("secret-stdin", false, "read the password or bearer token from stdin without a TTY prompt")
+	addJMAP.Flags().String("client-id", "", "OAuth 2.0 / OIDC client ID (for --auth oauth)")
+	addJMAP.Flags().String("client-secret", "", "optional OAuth 2.0 / OIDC client secret (for --auth oauth)")
+	addJMAP.Flags().StringSlice("oauth-scope", nil, "optional OAuth scopes (defaults to server discovery)")
 
 	// dcal-parity subcommand groups: `dmail account setup google|microsoft`
 	// and `dmail account add google|microsoft|imap|jmap`.
@@ -343,6 +347,57 @@ func runAccountAddJMAP(c *cobra.Command, email string) error {
 		cfg.WebmailURL = v
 	}
 
+	if strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), accounts.JMAPAuthOAuth) {
+		clientID, _ := c.Flags().GetString("client-id")
+		clientSecret, _ := c.Flags().GetString("client-secret")
+		scopes, _ := c.Flags().GetStringSlice("oauth-scope")
+		clientID = strings.TrimSpace(clientID)
+		clientSecret = strings.TrimSpace(clientSecret)
+		if clientID == "" {
+			return fmt.Errorf("--client-id is required when using --auth oauth")
+		}
+		appCfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		norm, err := accounts.NormalizeJMAPSessionURL(cfg.SessionURL)
+		if err != nil {
+			return err
+		}
+		cfg.SessionURL = norm
+		cfg.AuthMethod = accounts.JMAPAuthOAuth
+		return withDB(func(ctx context.Context, db *ent.Client) error {
+			meta, err := oauth.DiscoverJMAPOAuth(ctx, norm, nil)
+			if err != nil {
+				return err
+			}
+			ep := oauth.JMAPEndpoints(meta, scopes)
+			cfg.OAuthIssuer = meta.Issuer
+			cfg.OAuthAuthURL = ep.Endpoint.AuthURL
+			cfg.OAuthTokenURL = ep.Endpoint.TokenURL
+			cfg.OAuthScopes = ep.Scopes
+
+			fmt.Println(i18n.T("Opening the browser to authorize the account…"))
+			creds := oauth.ClientCreds{ClientID: clientID, ClientSecret: clientSecret}
+			broker := oauth.NewBrokerFor(ep, clientID, clientSecret, appCfg.OAuthBindAddr)
+			tok, err := broker.Authorize(ctx)
+			if err != nil {
+				return err
+			}
+			res, err := accounts.FinishJMAPOAuth(ctx, db, cfg, email, creds, tok)
+			if err != nil {
+				return err
+			}
+			if res.Created {
+				fmt.Printf(i18n.T("Account %s added (%s).\n"), res.Email, res.AccountID)
+			} else {
+				fmt.Printf(i18n.T("Account %s re-authorized (%s).\n"), res.Email, res.AccountID)
+			}
+			notifyDaemonReload()
+			return nil
+		})
+	}
+
 	var secret string
 	if fromStdin, _ := c.Flags().GetBool("secret-stdin"); fromStdin {
 		raw, err := io.ReadAll(os.Stdin)
@@ -542,6 +597,26 @@ func runAccountReauth(id string) error {
 				return err
 			}
 			broker = oauth.NewBroker(creds.ClientID, creds.ClientSecret, cfg.OAuthBindAddr)
+		case entaccount.TypeJmap:
+			jmapCfg, jerr := accounts.JMAPConfigFromMap(acct.Config, acct.Email)
+			if jerr != nil {
+				return jerr
+			}
+			if jmapCfg.AuthMethod != accounts.JMAPAuthOAuth {
+				return fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to update an IMAP or JMAP password/token")
+			}
+			if strings.TrimSpace(explicit.ClientID) == "" || jmapCfg.OAuthAuthURL == "" || jmapCfg.OAuthTokenURL == "" {
+				return fmt.Errorf("missing JMAP OAuth configuration for %s", acct.Email)
+			}
+			creds = explicit
+			ep := oauth.Endpoints{
+				Endpoint: oauth2.Endpoint{
+					AuthURL:  jmapCfg.OAuthAuthURL,
+					TokenURL: jmapCfg.OAuthTokenURL,
+				},
+				Scopes: jmapCfg.OAuthScopes,
+			}
+			broker = oauth.NewBrokerFor(ep, creds.ClientID, creds.ClientSecret, cfg.OAuthBindAddr)
 		default:
 			return fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to update an IMAP or JMAP password/token")
 		}

@@ -1274,6 +1274,13 @@ Singleton {
         sendRequest("accounts.jmap.add", params, resp => callback(resp.error ? resp : resp.result));
     }
 
+    // params: {email, sessionUrl, clientId, clientSecret, webmailUrl}.
+    // Discovers OAuth/OIDC metadata for the JMAP server and starts a PKCE
+    // loopback consent flow. callback({state, authUrl}) or {error}.
+    function startJmapOAuthFlow(params, callback) {
+        sendRequest("accounts.jmap.oauthStart", params, resp => callback(resp.error ? resp : resp.result));
+    }
+
     // callback({state, authUrl}) or callback({error}). Pasting the whole
     // downloaded client_secret_*.json into the ID field also works: it
     // is detected and forwarded for the daemon to parse. Passing empty

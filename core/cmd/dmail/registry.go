@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/oauth2"
 
 	"github.com/arqueon/dux-mail/core/config"
 	"github.com/arqueon/dux-mail/core/ent"
@@ -173,14 +174,40 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 		if err != nil {
 			return nil, err
 		}
-		secret, err := keyring.Get(a.ID.String(), keyring.KeyJMAPSecret)
-		if err != nil || secret == "" {
-			return nil, fmt.Errorf("missing JMAP credentials in keyring for %s", a.Email)
-		}
 		opts := jmap.Options{
 			Config:       jmapCfg,
-			Secret:       secret,
 			BodyCapBytes: r.cfg.BodyCapKB * 1024,
+		}
+		if jmapCfg.AuthMethod == accounts.JMAPAuthOAuth {
+			creds, err := oauth.LoadClientCreds(a.ID.String())
+			if err != nil || strings.TrimSpace(creds.ClientID) == "" {
+				return nil, fmt.Errorf("missing JMAP OAuth client credentials in keyring for %s", a.Email)
+			}
+			if jmapCfg.OAuthAuthURL == "" || jmapCfg.OAuthTokenURL == "" {
+				return nil, fmt.Errorf("missing JMAP OAuth endpoint URLs for %s", a.Email)
+			}
+			ep := oauth.Endpoints{
+				Endpoint: oauth2.Endpoint{
+					AuthURL:  jmapCfg.OAuthAuthURL,
+					TokenURL: jmapCfg.OAuthTokenURL,
+				},
+				Scopes: jmapCfg.OAuthScopes,
+			}
+			broker := oauth.NewBrokerFor(ep, creds.ClientID, creds.ClientSecret, r.cfg.OAuthBindAddr)
+			hc, err := broker.Client(ctx, a.ID.String())
+			if err != nil {
+				return nil, err
+			}
+			r.mu.Lock()
+			r.clients[a.ID] = hc
+			r.mu.Unlock()
+			opts.HTTPClient = hc
+		} else {
+			secret, err := keyring.Get(a.ID.String(), keyring.KeyJMAPSecret)
+			if err != nil || secret == "" {
+				return nil, fmt.Errorf("missing JMAP credentials in keyring for %s", a.Email)
+			}
+			opts.Secret = secret
 		}
 		if labels, ok := a.Config["labels"].([]any); ok {
 			for _, l := range labels {

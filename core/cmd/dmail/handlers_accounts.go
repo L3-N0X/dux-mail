@@ -14,6 +14,7 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/ipc"
 	"github.com/arqueon/dux-mail/core/internal/keyring"
 	"github.com/arqueon/dux-mail/core/internal/oauth"
+	"golang.org/x/oauth2"
 )
 
 // flowRegistry tracks pending OAuth consents between the "start" and
@@ -26,10 +27,12 @@ type flowRegistry struct {
 type pendingFlow struct {
 	flow     *oauth.Flow
 	creds    oauth.ClientCreds
-	// kind selects the finisher on complete: "gmail", "microsoft", or "gmail-mcp".
-	kind     string
-	scopes   []string
-	endpoint string
+	// kind selects the finisher on complete: "gmail", "microsoft", "jmap", or "gmail-mcp".
+	kind      string
+	scopes    []string
+	endpoint  string
+	jmapCfg   accounts.JMAPConfig
+	jmapEmail string
 }
 
 func newFlowRegistry() *flowRegistry {
@@ -95,6 +98,18 @@ func (r *flowRegistry) registerAgent(f *oauth.Flow, creds oauth.ClientCreds, sco
 		kind:     "gmail-mcp",
 		scopes:   append([]string(nil), scopes...),
 		endpoint: endpoint,
+	}
+}
+
+func (r *flowRegistry) registerJMAP(f *oauth.Flow, creds oauth.ClientCreds, cfg accounts.JMAPConfig, email string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.flows[f.State()] = &pendingFlow{
+		flow:      f,
+		creds:     creds,
+		kind:      "jmap",
+		jmapCfg:   cfg,
+		jmapEmail: email,
 	}
 }
 
@@ -231,6 +246,8 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		switch pending.kind {
 		case "microsoft":
 			res, err = accounts.FinishMicrosoft(ctx, d.db, pending.creds, tok)
+		case "jmap":
+			res, err = accounts.FinishJMAPOAuth(ctx, d.db, pending.jmapCfg, pending.jmapEmail, pending.creds, tok)
 		default:
 			res, err = accounts.FinishGmail(ctx, d.db, pending.creds, tok)
 		}
@@ -272,6 +289,33 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 			}
 			broker = oauth.NewBrokerFor(oauth.MicrosoftEndpoints, creds.ClientID, "", d.cfg.OAuthBindAddr)
 			kind = "microsoft"
+		case entaccount.TypeJmap:
+			jmapCfg, jerr := accounts.JMAPConfigFromMap(acct.Config, acct.Email)
+			if jerr != nil {
+				return nil, jerr
+			}
+			if jmapCfg.AuthMethod != accounts.JMAPAuthOAuth {
+				return nil, fmt.Errorf("re-authentication via OAuth applies to OAuth accounts only; update the password/token in Settings")
+			}
+			if strings.TrimSpace(explicit.ClientID) == "" || jmapCfg.OAuthAuthURL == "" || jmapCfg.OAuthTokenURL == "" {
+				return nil, fmt.Errorf("missing JMAP OAuth configuration for %s", acct.Email)
+			}
+			ep := oauth.Endpoints{
+				Endpoint: oauth2.Endpoint{
+					AuthURL:  jmapCfg.OAuthAuthURL,
+					TokenURL: jmapCfg.OAuthTokenURL,
+				},
+				Scopes: jmapCfg.OAuthScopes,
+			}
+			flow, ferr := oauth.NewBrokerFor(ep, explicit.ClientID, explicit.ClientSecret, d.cfg.OAuthBindAddr).StartFlow()
+			if ferr != nil {
+				return nil, ferr
+			}
+			d.flows.registerJMAP(flow, explicit, jmapCfg, acct.Email)
+			return map[string]any{
+				"state":   flow.State(),
+				"authUrl": flow.AuthURL(),
+			}, nil
 		default:
 			return nil, fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to change an IMAP or JMAP password/token")
 		}
@@ -329,6 +373,99 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 
 	srv.Register("accounts.jmap.presets", func(ctx context.Context, _ map[string]any) (any, error) {
 		return accounts.JMAPPresets(), nil
+	})
+
+	srv.Register("accounts.jmap.oauthDiscover", func(ctx context.Context, p map[string]any) (any, error) {
+		server, _ := p["sessionUrl"].(string)
+		if server == "" {
+			server, _ = p["server"].(string)
+		}
+		norm, err := accounts.NormalizeJMAPSessionURL(server)
+		if err != nil {
+			return nil, err
+		}
+		discCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		meta, err := oauth.DiscoverJMAPOAuth(discCtx, norm, nil)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"issuer":   meta.Issuer,
+			"authUrl":  meta.AuthorizationEndpoint,
+			"tokenUrl": meta.TokenEndpoint,
+			"scopes":   oauth.DefaultJMAPScopes(meta),
+			"resource": meta.Resource,
+		}, nil
+	})
+
+	srv.Register("accounts.jmap.oauthStart", func(ctx context.Context, p map[string]any) (any, error) {
+		email, _ := p["email"].(string)
+		server, _ := p["sessionUrl"].(string)
+		if server == "" {
+			server, _ = p["server"].(string)
+		}
+		clientID, _ := p["clientId"].(string)
+		clientSecret, _ := p["clientSecret"].(string)
+		clientID = strings.TrimSpace(clientID)
+		clientSecret = strings.TrimSpace(clientSecret)
+		if clientID == "" {
+			return nil, fmt.Errorf("OAuth client ID is required")
+		}
+		norm, err := accounts.NormalizeJMAPSessionURL(server)
+		if err != nil {
+			return nil, err
+		}
+		authURL, _ := p["authUrl"].(string)
+		tokenURL, _ := p["tokenUrl"].(string)
+		issuer, _ := p["issuer"].(string)
+		scopes := stringList(p["scopes"])
+
+		var meta oauth.JMAPOAuthMetadata
+		if strings.TrimSpace(authURL) == "" || strings.TrimSpace(tokenURL) == "" {
+			discCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			meta, err = oauth.DiscoverJMAPOAuth(discCtx, norm, nil)
+			if err != nil {
+				return nil, err
+			}
+			authURL = meta.AuthorizationEndpoint
+			tokenURL = meta.TokenEndpoint
+			if issuer == "" {
+				issuer = meta.Issuer
+			}
+		} else {
+			meta = oauth.JMAPOAuthMetadata{
+				Issuer:                strings.TrimSpace(issuer),
+				AuthorizationEndpoint: strings.TrimSpace(authURL),
+				TokenEndpoint:         strings.TrimSpace(tokenURL),
+			}
+		}
+		ep := oauth.JMAPEndpoints(meta, scopes)
+
+		acctIDParam, _ := p["accountId"].(string)
+		webmailParam, _ := p["webmailUrl"].(string)
+		cfg := accounts.JMAPConfig{
+			SessionURL:    norm,
+			AuthMethod:    accounts.JMAPAuthOAuth,
+			AccountID:     strings.TrimSpace(acctIDParam),
+			WebmailURL:    strings.TrimSpace(webmailParam),
+			OAuthIssuer:   strings.TrimSpace(issuer),
+			OAuthAuthURL:  ep.Endpoint.AuthURL,
+			OAuthTokenURL: ep.Endpoint.TokenURL,
+			OAuthScopes:   ep.Scopes,
+		}
+		creds := oauth.ClientCreds{ClientID: clientID, ClientSecret: clientSecret}
+		broker := oauth.NewBrokerFor(ep, clientID, clientSecret, d.cfg.OAuthBindAddr)
+		flow, err := broker.StartFlow()
+		if err != nil {
+			return nil, err
+		}
+		d.flows.registerJMAP(flow, creds, cfg, strings.TrimSpace(email))
+		return map[string]any{
+			"state":   flow.State(),
+			"authUrl": flow.AuthURL(),
+		}, nil
 	})
 
 	srv.Register("accounts.jmap.add", func(ctx context.Context, p map[string]any) (any, error) {

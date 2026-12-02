@@ -20,6 +20,8 @@ import (
 	"github.com/arqueon/dux-mail/core/ent"
 	entaccount "github.com/arqueon/dux-mail/core/ent/account"
 	"github.com/arqueon/dux-mail/core/internal/keyring"
+	"github.com/arqueon/dux-mail/core/internal/oauth"
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -27,6 +29,8 @@ const (
 	JMAPAuthBasic = "basic"
 	// JMAPAuthBearer authenticates with an HTTP Bearer API or OAuth access token.
 	JMAPAuthBearer = "bearer"
+	// JMAPAuthOAuth authenticates with an auto-refreshing OAuth 2.0 / OIDC token.
+	JMAPAuthOAuth = "oauth"
 )
 
 // JMAPConfig is the non-secret connection config stored in Account.config.
@@ -54,6 +58,12 @@ type JMAPConfig struct {
 	ReadOnly bool `json:"readOnly,omitempty"`
 	// NoSubmission caches whether the JMAP server/account lacked urn:ietf:params:jmap:submission.
 	NoSubmission bool `json:"noSubmission,omitempty"`
+	// OAuth 2.0 / OIDC endpoint metadata for authMethod == "oauth".
+	// Client secrets and tokens are stored only in the keyring.
+	OAuthIssuer   string   `json:"oauthIssuer,omitempty"`
+	OAuthAuthURL  string   `json:"oauthAuthUrl,omitempty"`
+	OAuthTokenURL string   `json:"oauthTokenUrl,omitempty"`
+	OAuthScopes   []string `json:"oauthScopes,omitempty"`
 }
 
 // JMAPPreset pre-fills the JMAP setup form for well-known servers.
@@ -137,8 +147,10 @@ func (c *JMAPConfig) normalize(email string) error {
 		c.AuthMethod = JMAPAuthBasic
 	case JMAPAuthBearer:
 		c.AuthMethod = JMAPAuthBearer
+	case JMAPAuthOAuth:
+		c.AuthMethod = JMAPAuthOAuth
 	default:
-		return fmt.Errorf("unknown JMAP auth method %q (basic|bearer)", c.AuthMethod)
+		return fmt.Errorf("unknown JMAP auth method %q (basic|bearer|oauth)", c.AuthMethod)
 	}
 	c.Username = strings.TrimSpace(c.Username)
 	if c.AuthMethod == JMAPAuthBasic && c.Username == "" {
@@ -146,6 +158,9 @@ func (c *JMAPConfig) normalize(email string) error {
 	}
 	c.AccountID = strings.TrimSpace(c.AccountID)
 	c.WebmailURL = strings.TrimSpace(c.WebmailURL)
+	c.OAuthIssuer = strings.TrimSpace(c.OAuthIssuer)
+	c.OAuthAuthURL = strings.TrimSpace(c.OAuthAuthURL)
+	c.OAuthTokenURL = strings.TrimSpace(c.OAuthTokenURL)
 	if c.InitialMailboxLimit < 0 {
 		c.InitialMailboxLimit = 0
 	}
@@ -175,6 +190,18 @@ func (c *JMAPConfig) toMap() map[string]any {
 	if c.NoSubmission {
 		m["noSubmission"] = true
 	}
+	if c.OAuthIssuer != "" {
+		m["oauthIssuer"] = c.OAuthIssuer
+	}
+	if c.OAuthAuthURL != "" {
+		m["oauthAuthUrl"] = c.OAuthAuthURL
+	}
+	if c.OAuthTokenURL != "" {
+		m["oauthTokenUrl"] = c.OAuthTokenURL
+	}
+	if len(c.OAuthScopes) > 0 {
+		m["oauthScopes"] = c.OAuthScopes
+	}
 	return m
 }
 
@@ -195,6 +222,19 @@ func JMAPConfigFromMap(m map[string]any, email string) (JMAPConfig, error) {
 		}
 		cfg.ReadOnly, _ = m["readOnly"].(bool)
 		cfg.NoSubmission, _ = m["noSubmission"].(bool)
+		cfg.OAuthIssuer, _ = m["oauthIssuer"].(string)
+		cfg.OAuthAuthURL, _ = m["oauthAuthUrl"].(string)
+		cfg.OAuthTokenURL, _ = m["oauthTokenUrl"].(string)
+		switch sc := m["oauthScopes"].(type) {
+		case []any:
+			for _, item := range sc {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					cfg.OAuthScopes = append(cfg.OAuthScopes, strings.TrimSpace(s))
+				}
+			}
+		case []string:
+			cfg.OAuthScopes = append([]string(nil), sc...)
+		}
 	}
 	if err := cfg.normalize(email); err != nil {
 		return JMAPConfig{}, err
@@ -414,6 +454,81 @@ func AddJMAP(ctx context.Context, db *ent.Client, cfg JMAPConfig, email, secret 
 	}
 
 	if err := keyring.Set(acct.ID.String(), keyring.KeyJMAPSecret, secret); err != nil {
+		return Result{}, err
+	}
+	return Result{AccountID: acct.ID.String(), Email: email, Created: created}, nil
+}
+
+// FinishJMAPOAuth validates the OAuth access token against the JMAP session
+// endpoint, upserts the JMAP account with OAuth endpoint metadata, and
+// persists the OAuth client credentials and refreshable token in the keyring.
+func FinishJMAPOAuth(ctx context.Context, db *ent.Client, cfg JMAPConfig, email string, creds oauth.ClientCreds, tok *oauth2.Token) (Result, error) {
+	if tok == nil || strings.TrimSpace(tok.AccessToken) == "" {
+		return Result{}, errors.New("OAuth token is missing access token")
+	}
+	cfg.AuthMethod = JMAPAuthOAuth
+	if err := cfg.normalize(email); err != nil {
+		return Result{}, err
+	}
+	if cfg.OAuthAuthURL == "" || cfg.OAuthTokenURL == "" {
+		return Result{}, errors.New("JMAP OAuth authorization and token URLs are required")
+	}
+
+	// Validate the access token against the JMAP session endpoint using Bearer auth.
+	probeCfg := cfg
+	probeCfg.AuthMethod = JMAPAuthBearer
+	testCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	info, err := TestJMAP(testCtx, probeCfg, email, tok.AccessToken)
+	if err != nil {
+		return Result{}, err
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" && strings.Contains(info.Username, "@") {
+		email = strings.ToLower(strings.TrimSpace(info.Username))
+	}
+	if email == "" || !strings.Contains(email, "@") {
+		return Result{}, errors.New("a valid email address is required (server session username is not an email)")
+	}
+	if cfg.AccountID == "" {
+		cfg.AccountID = info.AccountID
+	}
+	cfg.ReadOnly = info.IsReadOnly
+	cfg.NoSubmission = !info.HasSubmission
+
+	acct, err := db.Account.Query().
+		Where(entaccount.EmailEQ(email), entaccount.TypeEQ(entaccount.TypeJmap)).
+		Only(ctx)
+	created := false
+	switch {
+	case ent.IsNotFound(err):
+		acct, err = db.Account.Create().
+			SetType(entaccount.TypeJmap).
+			SetEmail(email).
+			SetConfig(cfg.toMap()).
+			Save(ctx)
+		if err != nil {
+			return Result{}, err
+		}
+		created = true
+	case err != nil:
+		return Result{}, err
+	default:
+		if _, err := db.Account.UpdateOne(acct).
+			SetConfig(cfg.toMap()).
+			SetStatus(entaccount.StatusActive).
+			SetNeedsReauth(false).
+			SetAuthError("").
+			SetLastError("").
+			Save(ctx); err != nil {
+			return Result{}, err
+		}
+	}
+
+	if err := oauth.SaveClientCreds(acct.ID.String(), creds); err != nil {
+		return Result{}, err
+	}
+	if err := oauth.SaveToken(acct.ID.String(), tok); err != nil {
 		return Result{}, err
 	}
 	return Result{AccountID: acct.ID.String(), Email: email, Created: created}, nil
