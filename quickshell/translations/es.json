@@ -427,6 +427,10 @@
     "View GPL-3.0 license": "Ver licencia GPL-3.0",
     "OAuth Client ID": "ID de cliente OAuth",
     "OAuth Client Secret (optional)": "Secreto de cliente OAuth (opcional)",
-    "Insert server signature": "Insertar firma del servidor"
+    "Insert server signature": "Insertar firma del servidor",
+    "Username (optional, leave empty to keep)": "Usuario (opcional, dejar vacío para mantener)",
+    "New API or bearer token": "Nuevo token de API o bearer",
+    "New password (or app password)": "Nueva contraseña (o contraseña de aplicación)",
+    "Update": "Actualizar"
   }
 }

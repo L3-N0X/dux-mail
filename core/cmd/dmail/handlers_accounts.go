@@ -493,6 +493,28 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		return res, nil
 	})
 
+	srv.Register("accounts.jmap.updateCredentials", func(ctx context.Context, p map[string]any) (any, error) {
+		idStr, _ := p["id"].(string)
+		id, err := parseUUID(idStr)
+		if err != nil {
+			return nil, fmt.Errorf("bad account id")
+		}
+		secret, _ := p["secret"].(string)
+		if secret == "" {
+			secret, _ = p["password"].(string)
+		}
+		username, _ := p["username"].(string)
+		authMethod, _ := p["authMethod"].(string)
+
+		res, err := accounts.UpdateJMAPCredentials(ctx, d.db, id, secret, username, authMethod)
+		if err != nil {
+			return nil, err
+		}
+		d.requestReload()
+		d.bus.Publish("accounts.changed", map[string]any{"accountId": res.AccountID})
+		return res, nil
+	})
+
 	srv.Register("accounts.remove", func(ctx context.Context, p map[string]any) (any, error) {
 		idStr, _ := p["id"].(string)
 		id, err := parseUUID(idStr)

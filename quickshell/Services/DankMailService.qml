@@ -1307,6 +1307,17 @@ Singleton {
         sendRequest("accounts.jmap.oauthStart", params, resp => callback(resp.error ? resp : resp.result));
     }
 
+    // params: {id, secret, username?, authMethod?}.
+    // Validates and updates an existing JMAP account's password/token in place.
+    function updateJmapCredentials(params, callback) {
+        sendRequest("accounts.jmap.updateCredentials", params, resp => {
+            if (!resp.error)
+                refreshAccounts();
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
+    }
+
     // callback({state, authUrl}) or callback({error}). Pasting the whole
     // downloaded client_secret_*.json into the ID field also works: it
     // is detected and forwarded for the daemon to parse. Passing empty

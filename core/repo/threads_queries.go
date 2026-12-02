@@ -219,9 +219,11 @@ func (r *Repo) Accounts(ctx context.Context) ([]models.AccountView, error) {
 		if err != nil {
 			return nil, err
 		}
+		authMethod, _ := a.Config["authMethod"].(string)
 		out = append(out, models.AccountView{
 			ID:           a.ID.String(),
 			Type:         string(a.Type),
+			AuthMethod:   authMethod,
 			Email:        a.Email,
 			DisplayName:  a.DisplayName,
 			Status:       string(a.Status),

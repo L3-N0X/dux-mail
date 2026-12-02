@@ -210,4 +210,37 @@ func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
 	if err != nil || loadedCreds.ClientID != "cid-1" {
 		t.Fatalf("loaded OAuth creds = %+v, err=%v", loadedCreds, err)
 	}
+
+	// 4. In-place credential update validates new secret, updates keyring, and clears auth_error.
+	acctUUID := uuid.MustParse(res.AccountID)
+	_, err = db.Account.UpdateOneID(acctUUID).
+		SetStatus("auth_error").
+		SetNeedsReauth(true).
+		SetAuthError("expired").
+		Save(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAuth = "Bearer rotated-tok-77"
+	if _, err := UpdateJMAPCredentials(context.Background(), db, acctUUID, "wrong-tok", "", JMAPAuthBearer); err == nil {
+		t.Fatal("expected error for invalid rotated token")
+	}
+	updRes, err := UpdateJMAPCredentials(context.Background(), db, acctUUID, "rotated-tok-77", "", JMAPAuthBearer)
+	if err != nil {
+		t.Fatalf("UpdateJMAPCredentials failed: %v", err)
+	}
+	if updRes.AccountID != res.AccountID {
+		t.Fatalf("unexpected UpdateJMAPCredentials result: %+v", updRes)
+	}
+	refreshed, err := db.Account.Get(context.Background(), acctUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.Status != "active" || refreshed.NeedsReauth || refreshed.AuthError != "" {
+		t.Fatalf("expected active cleared account after credential update, got status=%q needsReauth=%v authErr=%q", refreshed.Status, refreshed.NeedsReauth, refreshed.AuthError)
+	}
+	newSec, err := keyring.Get(res.AccountID, keyring.KeyJMAPSecret)
+	if err != nil || newSec != "rotated-tok-77" {
+		t.Fatalf("keyring rotated secret = %q, err=%v", newSec, err)
+	}
 }

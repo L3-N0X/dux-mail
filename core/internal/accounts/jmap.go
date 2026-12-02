@@ -21,6 +21,7 @@ import (
 	entaccount "github.com/arqueon/dux-mail/core/ent/account"
 	"github.com/arqueon/dux-mail/core/internal/keyring"
 	"github.com/arqueon/dux-mail/core/internal/oauth"
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 )
 
@@ -532,4 +533,59 @@ func FinishJMAPOAuth(ctx context.Context, db *ent.Client, cfg JMAPConfig, email 
 		return Result{}, err
 	}
 	return Result{AccountID: acct.ID.String(), Email: email, Created: created}, nil
+}
+
+// UpdateJMAPCredentials validates a new password or bearer token against an
+// existing JMAP account's server and updates the keyring and account state
+// in place (clearing needsReauth/authError) without requiring re-adding.
+func UpdateJMAPCredentials(ctx context.Context, db *ent.Client, accountID uuid.UUID, secret, username, authMethod string) (Result, error) {
+	acct, err := db.Account.Get(ctx, accountID)
+	if err != nil {
+		return Result{}, err
+	}
+	if acct.Type != entaccount.TypeJmap {
+		return Result{}, fmt.Errorf("account %s is not a JMAP account", acct.Email)
+	}
+	cfg, err := JMAPConfigFromMap(acct.Config, acct.Email)
+	if err != nil {
+		return Result{}, err
+	}
+	if strings.TrimSpace(authMethod) != "" {
+		cfg.AuthMethod = strings.ToLower(strings.TrimSpace(authMethod))
+	} else if cfg.AuthMethod == JMAPAuthOAuth {
+		// Switching an OAuth account via manual secret entry implies bearer token.
+		cfg.AuthMethod = JMAPAuthBearer
+	}
+	if strings.TrimSpace(username) != "" {
+		cfg.Username = strings.TrimSpace(username)
+	}
+	if err := cfg.normalize(acct.Email); err != nil {
+		return Result{}, err
+	}
+
+	testCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	info, err := TestJMAP(testCtx, cfg, acct.Email, secret)
+	if err != nil {
+		return Result{}, err
+	}
+	if cfg.AccountID == "" {
+		cfg.AccountID = info.AccountID
+	}
+	cfg.ReadOnly = info.IsReadOnly
+	cfg.NoSubmission = !info.HasSubmission
+
+	if _, err := db.Account.UpdateOne(acct).
+		SetConfig(cfg.toMap()).
+		SetStatus(entaccount.StatusActive).
+		SetNeedsReauth(false).
+		SetAuthError("").
+		SetLastError("").
+		Save(ctx); err != nil {
+		return Result{}, err
+	}
+	if err := keyring.Set(acct.ID.String(), keyring.KeyJMAPSecret, secret); err != nil {
+		return Result{}, err
+	}
+	return Result{AccountID: acct.ID.String(), Email: acct.Email, Created: false}, nil
 }

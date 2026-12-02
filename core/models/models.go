@@ -8,6 +8,7 @@ import "time"
 type AccountView struct {
 	ID          string     `json:"id"`
 	Type        string     `json:"type"`
+	AuthMethod  string     `json:"authMethod,omitempty"`
 	Email       string     `json:"email"`
 	DisplayName string     `json:"displayName"`
 	Status      string     `json:"status"`
