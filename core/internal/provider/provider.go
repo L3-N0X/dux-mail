@@ -355,6 +355,18 @@ type AttachmentFetcher interface {
 	FetchAttachment(ctx context.Context, messageID, attachmentID, filename string) ([]byte, error)
 }
 
+// Pusher is an optional interface implemented by providers that declare CapPush
+// and support real-time server push (e.g. JMAP EventSource / SSE, IMAP IDLE).
+// Watch blocks until ctx is cancelled, maintaining the push stream with
+// reconnects. onChange signals that remote state changed and the sync engine
+// should run an incremental sync; onConnected reports whether the push stream
+// is currently live so the engine can stretch fallback polling while connected
+// and fall back to normal polling when disconnected. Both callbacks are
+// non-blocking.
+type Pusher interface {
+	Watch(ctx context.Context, onChange func(), onConnected func(live bool)) error
+}
+
 // KnownThreadsFunc reports which of the given provider thread IDs are already
 // present in the local cache for the target mailbox/query.
 type KnownThreadsFunc func(ctx context.Context, ids []string) (map[string]bool, error)

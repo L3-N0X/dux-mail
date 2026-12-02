@@ -237,6 +237,7 @@ Singleton {
     property string microsoftDefaultClientId: ""
     property bool microsoftHasDefaultCreds: false
     property var imapPresets: []
+    property var jmapPresets: []
 
     // Daemon settings (notification actions, snooze default, chained
     // policies) — live-updated via settings.set.
@@ -1227,6 +1228,10 @@ Singleton {
             if (!resp.error && resp.result)
                 imapPresets = resp.result;
         });
+        sendRequest("accounts.jmap.presets", null, resp => {
+            if (!resp.error && resp.result)
+                jmapPresets = resp.result;
+        });
     }
 
     // params: {email, password, host, port, security, username, smtpHost,
@@ -1234,6 +1239,13 @@ Singleton {
     // storing anything. callback({accountId, email}) or {error}.
     function addImapAccount(params, callback) {
         sendRequest("accounts.imap.add", params, resp => callback(resp.error ? resp : resp.result));
+    }
+
+    // params: {email, secret, sessionUrl, authMethod, username, webmailUrl}.
+    // The daemon discovers /.well-known/jmap and tests authentication before
+    // storing anything. callback({accountId, email}) or {error}.
+    function addJmapAccount(params, callback) {
+        sendRequest("accounts.jmap.add", params, resp => callback(resp.error ? resp : resp.result));
     }
 
     // callback({state, authUrl}) or callback({error}). Pasting the whole

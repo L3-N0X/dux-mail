@@ -273,7 +273,7 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 			broker = oauth.NewBrokerFor(oauth.MicrosoftEndpoints, creds.ClientID, "", d.cfg.OAuthBindAddr)
 			kind = "microsoft"
 		default:
-			return nil, fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to change an IMAP password")
+			return nil, fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to change an IMAP or JMAP password/token")
 		}
 		flow, err := broker.StartFlow()
 		if err != nil {
@@ -327,6 +327,35 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		return res, nil
 	})
 
+	srv.Register("accounts.jmap.presets", func(ctx context.Context, _ map[string]any) (any, error) {
+		return accounts.JMAPPresets(), nil
+	})
+
+	srv.Register("accounts.jmap.add", func(ctx context.Context, p map[string]any) (any, error) {
+		email, _ := p["email"].(string)
+		secret, _ := p["secret"].(string)
+		if secret == "" {
+			secret, _ = p["password"].(string)
+		}
+		cfg := accounts.JMAPConfig{}
+		cfg.SessionURL, _ = p["sessionUrl"].(string)
+		if cfg.SessionURL == "" {
+			cfg.SessionURL, _ = p["server"].(string)
+		}
+		cfg.AuthMethod, _ = p["authMethod"].(string)
+		cfg.Username, _ = p["username"].(string)
+		cfg.AccountID, _ = p["accountId"].(string)
+		cfg.WebmailURL, _ = p["webmailUrl"].(string)
+
+		res, err := accounts.AddJMAP(ctx, d.db, cfg, email, secret)
+		if err != nil {
+			return nil, err
+		}
+		d.requestReload()
+		d.bus.Publish("accounts.changed", map[string]any{"accountId": res.AccountID})
+		return res, nil
+	})
+
 	srv.Register("accounts.remove", func(ctx context.Context, p map[string]any) (any, error) {
 		idStr, _ := p["id"].(string)
 		id, err := parseUUID(idStr)
@@ -343,6 +372,7 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 			keyring.KeyAgentOAuthClient,
 			keyring.KeyIMAPPassword,
 			keyring.KeySMTPPassword,
+			keyring.KeyJMAPSecret,
 		} {
 			_ = keyring.Delete(idStr, key)
 		}

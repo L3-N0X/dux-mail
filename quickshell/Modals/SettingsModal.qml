@@ -676,7 +676,7 @@ FloatingWindow {
                                 StyledText {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
-                                    text: (acctRow.modelData.type === "gmail" ? I18n.tr("Google (Client 1)", "account status") : acctRow.modelData.type === "microsoft" ? "Microsoft" : "IMAP") + " · " + (acctRow.modelData.needsReauth ? I18n.tr("Sign in required", "account status") : acctRow.modelData.lastError ? I18n.tr("Sync paused", "account status") : I18n.tr("Connected", "account status")) + (acctRow.modelData.unread > 0 ? " · " + acctRow.modelData.unread + " " + I18n.tr("unread", "tray tooltip") : "")
+                                    text: (acctRow.modelData.type === "gmail" ? I18n.tr("Google (Client 1)", "account status") : acctRow.modelData.type === "microsoft" ? "Microsoft" : acctRow.modelData.type === "jmap" ? "JMAP" : "IMAP") + " · " + (acctRow.modelData.needsReauth ? I18n.tr("Sign in required", "account status") : acctRow.modelData.lastError ? I18n.tr("Sync paused", "account status") : I18n.tr("Connected", "account status")) + (acctRow.modelData.unread > 0 ? " · " + acctRow.modelData.unread + " " + I18n.tr("unread", "tray tooltip") : "")
                                     font.pixelSize: Theme.fontSizeSmall
                                     color: acctRow.modelData.status === "active" ? Theme.surfaceTextMedium : Theme.warning
                                 }

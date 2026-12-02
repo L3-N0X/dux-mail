@@ -95,8 +95,22 @@ func accountCmd() *cobra.Command {
 	addIMAP.Flags().Int("smtp-port", 0, "SMTP port (default 587)")
 	addIMAP.Flags().String("webmail", "", "webmail URL for deep links")
 
+	addJMAP := &cobra.Command{
+		Use:   "add-jmap <email>",
+		Short: "Add a JMAP account such as Stalwart or Fastmail (credentials read from stdin; connection tested before saving)",
+		Args:  cobra.ExactArgs(1),
+		RunE:  func(c *cobra.Command, args []string) error { return runAccountAddJMAP(c, args[0]) },
+	}
+	addJMAP.Flags().String("preset", "", "provider preset: stalwart|fastmail|custom")
+	addJMAP.Flags().String("server", "", "JMAP server URL or session endpoint (e.g. https://mail.example.com)")
+	addJMAP.Flags().String("auth", "", "authentication method: basic|bearer (default basic)")
+	addJMAP.Flags().String("username", "", "login username for Basic auth if different from the email")
+	addJMAP.Flags().String("account-id", "", "optional JMAP accountId override (auto-discovered by default)")
+	addJMAP.Flags().String("webmail", "", "optional webmail URL for browser links")
+	addJMAP.Flags().Bool("secret-stdin", false, "read the password or bearer token from stdin without a TTY prompt")
+
 	// dcal-parity subcommand groups: `dmail account setup google|microsoft`
-	// and `dmail account add google|microsoft|imap`.
+	// and `dmail account add google|microsoft|imap|jmap`.
 	setup := &cobra.Command{
 		Use:   "setup",
 		Short: "Store reusable OAuth desktop client credentials",
@@ -124,7 +138,7 @@ func accountCmd() *cobra.Command {
 
 	addGroup := &cobra.Command{
 		Use:   "add",
-		Short: "Add a mail account (google, microsoft, or imap)",
+		Short: "Add a mail account (google, microsoft, imap, or jmap)",
 	}
 	addGroupGoogle := &cobra.Command{
 		Use:     "google",
@@ -156,9 +170,18 @@ func accountCmd() *cobra.Command {
 		RunE:  func(c *cobra.Command, args []string) error { return runAccountAddIMAP(c, args[0]) },
 	}
 	addGroupIMAP.Flags().AddFlagSet(addIMAP.Flags())
-	addGroup.AddCommand(addGroupGoogle, addGroupMicrosoft, addGroupIMAP)
 
-	cmd.AddCommand(setup, addGroup, addGmail, addMicrosoft, addIMAP, list, remove, reauth)
+	addGroupJMAP := &cobra.Command{
+		Use:   "jmap <email>",
+		Short: addJMAP.Short,
+		Args:  cobra.ExactArgs(1),
+		RunE:  func(c *cobra.Command, args []string) error { return runAccountAddJMAP(c, args[0]) },
+	}
+	addGroupJMAP.Flags().AddFlagSet(addJMAP.Flags())
+
+	addGroup.AddCommand(addGroupGoogle, addGroupMicrosoft, addGroupIMAP, addGroupJMAP)
+
+	cmd.AddCommand(setup, addGroup, addGmail, addMicrosoft, addIMAP, addJMAP, list, remove, reauth)
 	return cmd
 }
 
@@ -271,6 +294,79 @@ func runAccountAddIMAP(c *cobra.Command, email string) error {
 	return withDB(func(ctx context.Context, db *ent.Client) error {
 		fmt.Println(i18n.T("Testing the IMAP connection…"))
 		res, err := accounts.AddIMAP(ctx, db, cfg, email, string(pw))
+		if err != nil {
+			return err
+		}
+		if res.Created {
+			fmt.Printf(i18n.T("Account %s added (%s).\n"), res.Email, res.AccountID)
+		} else {
+			fmt.Printf(i18n.T("Account %s updated (%s).\n"), res.Email, res.AccountID)
+		}
+		notifyDaemonReload()
+		return nil
+	})
+}
+
+func runAccountAddJMAP(c *cobra.Command, email string) error {
+	cfg := accounts.JMAPConfig{}
+	if presetKey, _ := c.Flags().GetString("preset"); presetKey != "" {
+		found := false
+		for _, p := range accounts.JMAPPresets() {
+			if p.Key == presetKey {
+				cfg.SessionURL = p.SessionURL
+				cfg.AuthMethod = p.AuthMethod
+				cfg.WebmailURL = p.WebmailURL
+				if p.Note != "" {
+					fmt.Println(i18n.T("Note:"), p.Note)
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("unknown JMAP preset %q (stalwart|fastmail|custom)", presetKey)
+		}
+	}
+	if v, _ := c.Flags().GetString("server"); v != "" {
+		cfg.SessionURL = v
+	}
+	if v, _ := c.Flags().GetString("auth"); v != "" {
+		cfg.AuthMethod = v
+	}
+	if v, _ := c.Flags().GetString("username"); v != "" {
+		cfg.Username = v
+	}
+	if v, _ := c.Flags().GetString("account-id"); v != "" {
+		cfg.AccountID = v
+	}
+	if v, _ := c.Flags().GetString("webmail"); v != "" {
+		cfg.WebmailURL = v
+	}
+
+	var secret string
+	if fromStdin, _ := c.Flags().GetBool("secret-stdin"); fromStdin {
+		raw, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		secret = strings.TrimRight(string(raw), "\r\n")
+	} else {
+		if strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), accounts.JMAPAuthBearer) {
+			fmt.Print(i18n.T("API or bearer token: "))
+		} else {
+			fmt.Print(i18n.T("Password (or app password): "))
+		}
+		pw, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		secret = string(pw)
+	}
+
+	return withDB(func(ctx context.Context, db *ent.Client) error {
+		fmt.Println(i18n.T("Testing the JMAP connection…"))
+		res, err := accounts.AddJMAP(ctx, db, cfg, email, secret)
 		if err != nil {
 			return err
 		}
@@ -404,6 +500,7 @@ func runAccountRemove(id string) error {
 			keyring.KeyAgentOAuthClient,
 			keyring.KeyIMAPPassword,
 			keyring.KeySMTPPassword,
+			keyring.KeyJMAPSecret,
 		} {
 			_ = keyring.Delete(id, key)
 		}
@@ -446,7 +543,7 @@ func runAccountReauth(id string) error {
 			}
 			broker = oauth.NewBroker(creds.ClientID, creds.ClientSecret, cfg.OAuthBindAddr)
 		default:
-			return fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to update an IMAP password")
+			return fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to update an IMAP or JMAP password/token")
 		}
 		tok, err := broker.Authorize(ctx)
 		if err != nil {

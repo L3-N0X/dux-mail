@@ -27,7 +27,7 @@ FloatingWindow {
 
     signal openMCPSettingsRequested
 
-    property string selectedProvider: "" // "" | "gmail" | "microsoft" | "imap"
+    property string selectedProvider: "" // "" | "gmail" | "microsoft" | "jmap" | "imap"
     property int wizardStep: 0
     property string flowError: ""
     property bool flowInProgress: false
@@ -55,6 +55,17 @@ FloatingWindow {
     property string imapSmtpPort: "587"
     property string imapWebmail: ""
 
+    // JMAP form state.
+    property string jmapPresetKey: ""
+    property string jmapPresetNote: ""
+    property string jmapPresetNoteUrl: ""
+    property string jmapEmail: ""
+    property string jmapUsername: ""
+    property string jmapSecret: ""
+    property string jmapServer: ""
+    property string jmapAuthMethod: "basic"
+    property string jmapWebmail: ""
+
     readonly property bool onOAuth: selectedProvider === "gmail" || selectedProvider === "microsoft"
     readonly property bool hasDefaultOAuthCreds: selectedProvider === "microsoft" ? DankMailService.microsoftHasDefaultCreds : DankMailService.gmailHasDefaultCreds
     readonly property var steps: selectedProvider === "microsoft" ? DankMailService.microsoftSetupSteps : DankMailService.gmailSetupSteps
@@ -69,7 +80,8 @@ FloatingWindow {
     readonly property bool onOAuthCreds: onOAuth && wizardStep === credsStep
     readonly property bool onOAuthBrowser: onOAuth && wizardStep === browserStep
     readonly property bool onImapForm: selectedProvider === "imap" && wizardStep === 0
-    readonly property bool onDone: (onOAuth && wizardStep === oauthDoneStep) || (selectedProvider === "imap" && wizardStep === 1)
+    readonly property bool onJmapForm: selectedProvider === "jmap" && wizardStep === 0
+    readonly property bool onDone: (onOAuth && wizardStep === oauthDoneStep) || ((selectedProvider === "imap" || selectedProvider === "jmap") && wizardStep === 1)
 
     function show() {
         DankMailService.refreshGmailSetupSteps();
@@ -107,6 +119,15 @@ FloatingWindow {
         imapSmtpHost = "";
         imapSmtpPort = "587";
         imapWebmail = "";
+        jmapPresetKey = "";
+        jmapPresetNote = "";
+        jmapPresetNoteUrl = "";
+        jmapEmail = "";
+        jmapUsername = "";
+        jmapSecret = "";
+        jmapServer = "";
+        jmapAuthMethod = "basic";
+        jmapWebmail = "";
     }
 
     function cancelPendingFlow() {
@@ -136,6 +157,15 @@ FloatingWindow {
         imapSmtpHost = p.smtpHost || "";
         imapSmtpPort = p.smtpPort ? String(p.smtpPort) : "587";
         imapWebmail = p.webmailUrl || "";
+    }
+
+    function applyJmapPreset(p) {
+        jmapPresetKey = p.key;
+        jmapPresetNote = p.note || "";
+        jmapPresetNoteUrl = p.noteUrl || "";
+        jmapServer = p.sessionUrl || "";
+        jmapAuthMethod = p.authMethod || "basic";
+        jmapWebmail = p.webmailUrl || "";
     }
 
     function startDefaultOAuthFlow() {
@@ -251,6 +281,27 @@ FloatingWindow {
         });
     }
 
+    function submitJmap() {
+        flowError = "";
+        flowInProgress = true;
+        DankMailService.addJmapAccount({
+            "email": jmapEmail.trim(),
+            "secret": jmapSecret,
+            "sessionUrl": jmapServer.trim(),
+            "authMethod": jmapAuthMethod,
+            "username": jmapAuthMethod === "basic" ? jmapUsername.trim() : "",
+            "webmailUrl": jmapWebmail.trim()
+        }, res => {
+            flowInProgress = false;
+            if (res.error) {
+                flowError = res.error;
+                return;
+            }
+            completedEmail = res.email || "";
+            wizardStep = 1;
+        });
+    }
+
     onVisibleChanged: {
         if (!visible)
             cancelPendingFlow();
@@ -294,6 +345,8 @@ FloatingWindow {
                         return I18n.tr("Authorize in the browser", "account wizard");
                     if (modal.onImapForm)
                         return I18n.tr("IMAP account", "account wizard");
+                    if (modal.onJmapForm)
+                        return I18n.tr("JMAP account", "account wizard");
                     return I18n.tr("Account added", "account wizard");
                 }
                 font.pixelSize: Theme.fontSizeLarge
@@ -336,6 +389,12 @@ FloatingWindow {
                             "icon": "window",
                             "title": I18n.tr("Outlook / Microsoft 365", "provider chooser"),
                             "desc": I18n.tr("Microsoft Graph: full triage and secure OAuth sign-in; no mailbox password is stored.", "provider chooser")
+                        },
+                        {
+                            "key": "jmap",
+                            "icon": "hub",
+                            "title": I18n.tr("JMAP (Stalwart, Fastmail, …)", "provider chooser"),
+                            "desc": I18n.tr("Modern open protocol: incremental sync, threads, triage and sending without IMAP/SMTP.", "provider chooser")
                         },
                         {
                             "key": "imap",
@@ -989,6 +1048,157 @@ FloatingWindow {
                 }
             }
 
+            // ---- jmap: preset + form page --------------------------------
+            DankFlickable {
+                anchors.fill: parent
+                visible: modal.onJmapForm
+                contentHeight: jmapColumn.implicitHeight
+                clip: true
+
+                ColumnLayout {
+                    id: jmapColumn
+                    width: parent.width
+                    spacing: Theme.spacingM
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        text: I18n.tr("Pick a server preset or enter your JMAP server URL (e.g. https://mail.example.com). Discovery via /.well-known/jmap runs automatically; credentials stay in your system keyring.", "account wizard")
+                        color: Theme.surfaceTextMedium
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Theme.spacingS
+
+                        Repeater {
+                            model: DankMailService.jmapPresets
+
+                            delegate: StyledRect {
+                                required property var modelData
+                                readonly property bool active: modal.jmapPresetKey === modelData.key
+
+                                width: jmapPresetLabel.implicitWidth + Theme.spacingL
+                                height: 30
+                                radius: 15
+                                color: active ? Theme.primaryContainer : Theme.surfaceContainerHigh
+
+                                StyledText {
+                                    id: jmapPresetLabel
+                                    anchors.centerIn: parent
+                                    text: parent.modelData.label
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: parent.active ? Theme.onPrimaryContainer : Theme.surfaceText
+                                }
+
+                                StateLayer {
+                                    stateColor: Theme.primary
+                                    onClicked: modal.applyJmapPreset(parent.modelData)
+                                }
+                            }
+                        }
+                    }
+
+                    StyledRect {
+                        visible: modal.jmapPresetNote !== ""
+                        Layout.fillWidth: true
+                        implicitHeight: jmapPresetNoteText.implicitHeight + Theme.spacingL
+                        color: Theme.tertiaryContainer
+                        border.width: 1
+                        border.color: Theme.outlineMedium
+
+                        StyledText {
+                            id: jmapPresetNoteText
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacingM
+                            text: modal.jmapPresetNote + (modal.jmapPresetNoteUrl !== "" ? "  ↗" : "")
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.onTertiaryContainer
+                            wrapMode: Text.WordWrap
+                        }
+
+                        StateLayer {
+                            visible: modal.jmapPresetNoteUrl !== ""
+                            stateColor: Theme.primary
+                            onClicked: Qt.openUrlExternally(modal.jmapPresetNoteUrl)
+                        }
+                    }
+
+                    DankTextField {
+                        Layout.fillWidth: true
+                        placeholderText: I18n.tr("Email address", "account wizard")
+                        text: modal.jmapEmail
+                        onTextChanged: modal.jmapEmail = text
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.spacingM
+
+                        DankTextField {
+                            Layout.fillWidth: true
+                            placeholderText: I18n.tr("JMAP server URL (e.g. https://mail.example.com)", "account wizard")
+                            text: modal.jmapServer
+                            onTextChanged: modal.jmapServer = text
+                        }
+
+                        StyledRect {
+                            Layout.preferredWidth: jmapAuthLabel.implicitWidth + Theme.spacingL
+                            Layout.preferredHeight: 44
+                            Layout.alignment: Qt.AlignBottom
+                            radius: Theme.cornerRadiusSmall
+                            color: Theme.surfaceContainerHigh
+
+                            StyledText {
+                                id: jmapAuthLabel
+                                anchors.centerIn: parent
+                                text: modal.jmapAuthMethod.toUpperCase()
+                                font.pixelSize: Theme.fontSizeSmall
+                            }
+
+                            StateLayer {
+                                stateColor: Theme.primary
+                                onClicked: modal.jmapAuthMethod = modal.jmapAuthMethod === "basic" ? "bearer" : "basic"
+                            }
+                        }
+                    }
+
+                    DankTextField {
+                        visible: modal.jmapAuthMethod === "basic"
+                        Layout.fillWidth: true
+                        placeholderText: I18n.tr("Username (optional if same as email)", "account wizard")
+                        text: modal.jmapUsername
+                        onTextChanged: modal.jmapUsername = text
+                    }
+
+                    DankTextField {
+                        Layout.fillWidth: true
+                        placeholderText: modal.jmapAuthMethod === "bearer"
+                            ? I18n.tr("API or bearer token", "account wizard")
+                            : I18n.tr("Password (or app password)", "account wizard")
+                        text: modal.jmapSecret
+                        echoMode: TextInput.Password
+                        onTextChanged: modal.jmapSecret = text
+                    }
+
+                    DankTextField {
+                        Layout.fillWidth: true
+                        placeholderText: I18n.tr("Webmail URL (optional)", "account wizard")
+                        text: modal.jmapWebmail
+                        onTextChanged: modal.jmapWebmail = text
+                    }
+
+                    StyledText {
+                        visible: modal.flowError !== ""
+                        Layout.fillWidth: true
+                        text: modal.flowError
+                        color: Theme.error
+                        font.pixelSize: Theme.fontSizeSmall
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
             // ---- done page ------------------------------------------------
             ColumnLayout {
                 anchors.fill: parent
@@ -1128,7 +1338,7 @@ FloatingWindow {
             }
 
             DankSpinner {
-                visible: modal.flowInProgress && modal.onImapForm
+                visible: modal.flowInProgress && (modal.onImapForm || modal.onJmapForm)
             }
 
             StyledRect {
@@ -1197,6 +1407,30 @@ FloatingWindow {
                     disabled: !parent.ready
                     stateColor: Theme.primaryText
                     onClicked: modal.submitImap()
+                }
+            }
+
+            StyledRect {
+                visible: modal.onJmapForm
+                readonly property bool ready: modal.jmapEmail.trim() !== "" && modal.jmapSecret !== "" && modal.jmapServer.trim() !== "" && !modal.flowInProgress
+                width: addJmapLabel.implicitWidth + Theme.spacingXL
+                height: 36
+                radius: 18
+                color: ready ? Theme.primary : Theme.surfaceContainerHigh
+                opacity: ready ? 1 : 0.6
+
+                StyledText {
+                    id: addJmapLabel
+                    anchors.centerIn: parent
+                    text: modal.flowInProgress ? I18n.tr("Testing connection…", "account wizard nav") : I18n.tr("Add account", "account wizard nav")
+                    color: parent.ready ? Theme.primaryText : Theme.surfaceTextMedium
+                    font.weight: Font.Medium
+                }
+
+                StateLayer {
+                    disabled: !parent.ready
+                    stateColor: Theme.primaryText
+                    onClicked: modal.submitJmap()
                 }
             }
 

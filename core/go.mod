@@ -4,6 +4,7 @@ go 1.26.4
 
 require (
 	entgo.io/ent v0.14.6
+	git.sr.ht/~rockorager/go-jmap v0.5.3
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
 	github.com/adrg/xdg v0.5.3
 	github.com/caarlos0/env/v11 v11.4.1
@@ -84,3 +85,5 @@ require (
 )
 
 tool entgo.io/ent/cmd/ent
+
+replace git.sr.ht/~rockorager/go-jmap => github.com/kagisearch/go-jmap v0.0.0-20261006215331-985c7ac4feb2

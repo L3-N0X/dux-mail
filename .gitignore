@@ -11,3 +11,6 @@ core/coverage.out
 graphify-out/
 
 core/dmail
+
+# Local scratch / progress tracking notes
+*.local.md

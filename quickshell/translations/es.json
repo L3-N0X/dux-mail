@@ -77,7 +77,9 @@
     "Outlook / Microsoft 365": "Outlook / Microsoft 365",
     "Microsoft Graph: full triage and secure OAuth sign-in; no mailbox password is stored.": "Microsoft Graph: triage completo e inicio de sesión OAuth seguro; no se guarda la contraseña del correo.",
     "Other provider (IMAP)": "Otro proveedor (IMAP)",
-    "iCloud, Yahoo, Fastmail, Proton Bridge or your own server via IMAP and SMTP.": "iCloud, Yahoo, Fastmail, Proton Bridge o tu propio servidor mediante IMAP y SMTP."
+    "iCloud, Yahoo, Fastmail, Proton Bridge or your own server via IMAP and SMTP.": "iCloud, Yahoo, Fastmail, Proton Bridge o tu propio servidor mediante IMAP y SMTP.",
+    "JMAP (Stalwart, Fastmail, …)": "JMAP (Stalwart, Fastmail, …)",
+    "Modern open protocol: incremental sync, threads, triage and sending without IMAP/SMTP.": "Protocolo abierto moderno: sincronización incremental, hilos, triage y envío sin IMAP/SMTP."
   },
   "account wizard": {
     "Choose your mail provider": "Elige tu proveedor de correo",
@@ -96,9 +98,15 @@
     "Enter existing credentials": "Introducir credenciales existentes",
     "Import client_secret.json": "Importar client_secret.json",
     "IMAP account": "Cuenta IMAP",
+    "JMAP account": "Cuenta JMAP",
     "Pick your provider or configure a custom server. The connection is tested before anything is saved; the password goes to your system keyring.": "Elige tu proveedor o configura un servidor propio. La conexión se prueba antes de guardar nada; la contraseña va al keyring del sistema.",
+    "Pick a server preset or enter your JMAP server URL (e.g. https://mail.example.com). Discovery via /.well-known/jmap runs automatically; credentials stay in your system keyring.": "Elige un ajuste de servidor o introduce la URL de tu servidor JMAP (p. ej. https://mail.example.com). El descubrimiento mediante /.well-known/jmap se ejecuta automáticamente; las credenciales se guardan en tu keyring.",
     "Email address": "Dirección de correo",
     "Password (or app password)": "Contraseña (o app password)",
+    "API or bearer token": "Token API o bearer",
+    "JMAP server URL (e.g. https://mail.example.com)": "URL del servidor JMAP (p. ej. https://mail.example.com)",
+    "Username (optional if same as email)": "Usuario (opcional si coincide con el correo)",
+    "Webmail URL (optional)": "URL del webmail (opcional)",
     "IMAP server": "Servidor IMAP",
     "Port": "Puerto",
     "SMTP server (for sending and replies)": "Servidor SMTP (para envíos y respuestas)",

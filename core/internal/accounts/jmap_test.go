@@ -1,0 +1,172 @@
+package accounts
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"github.com/google/uuid"
+	_ "modernc.org/sqlite"
+
+	"github.com/arqueon/dux-mail/core/ent"
+	"github.com/arqueon/dux-mail/core/internal/keyring"
+)
+
+func TestNormalizeJMAPSessionURL(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"mail.example.com", "https://mail.example.com/.well-known/jmap", false},
+		{"https://mail.example.com", "https://mail.example.com/.well-known/jmap", false},
+		{"https://mail.example.com/", "https://mail.example.com/.well-known/jmap", false},
+		{"https://mail.example.com/.well-known/jmap", "https://mail.example.com/.well-known/jmap", false},
+		{"https://api.fastmail.com/jmap/session", "https://api.fastmail.com/jmap/session", false},
+		{"http://127.0.0.1:8080", "http://127.0.0.1:8080/.well-known/jmap", false},
+		{"http://mail.example.com", "", true}, // plain HTTP rejected for non-loopback
+		{"", "", true},
+		{"ftp://mail.example.com", "", true},
+	}
+	for _, tc := range cases {
+		got, err := NormalizeJMAPSessionURL(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("NormalizeJMAPSessionURL(%q) = %q, want error", tc.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("NormalizeJMAPSessionURL(%q) unexpected error: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("NormalizeJMAPSessionURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func openTestDB(t *testing.T) *ent.Client {
+	t.Helper()
+	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared&_pragma=foreign_keys(ON)", uuid.NewString())
+	sqldb, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqldb.SetMaxIdleConns(1)
+	db := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, sqldb)))
+	if err := db.Schema.Create(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
+	// Simulates Stalwart's exact discovery flow:
+	// GET /.well-known/jmap -> 307 /jmap/session (with Basic auth preserved).
+	var wantAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/jmap" {
+			http.Redirect(w, r, "/jmap/session", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.Path != "/jmap/session" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != wantAuth {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"capabilities": map[string]any{
+				"urn:ietf:params:jmap:core":       map[string]any{},
+				"urn:ietf:params:jmap:mail":       map[string]any{},
+				"urn:ietf:params:jmap:submission": map[string]any{},
+			},
+			"accounts": map[string]any{
+				"u123": map[string]any{
+					"name":       "alice@example.com",
+					"isPersonal": true,
+					"accountCapabilities": map[string]any{
+						"urn:ietf:params:jmap:mail": map[string]any{},
+					},
+				},
+			},
+			"primaryAccounts": map[string]string{
+				"urn:ietf:params:jmap:mail": "u123",
+			},
+			"username":    "alice",
+			"apiUrl":      "http://" + r.Host + "/jmap/",
+			"downloadUrl": "http://" + r.Host + "/jmap/download/{accountId}/{blobId}/{name}?type={type}",
+			"uploadUrl":   "http://" + r.Host + "/jmap/upload/{accountId}/",
+			"state":       "s1",
+		})
+	}))
+	defer srv.Close()
+
+	// 1. Basic auth with explicit username (common on Stalwart).
+	wantAuth = "Basic " + base64.StdEncoding.EncodeToString([]byte("alice:secret-pass"))
+	db := openTestDB(t)
+	keyring.SetFallbackDB(db)
+	t.Cleanup(func() { keyring.SetFallbackDB(nil) })
+
+	res, err := AddJMAP(context.Background(), db, JMAPConfig{
+		SessionURL: srv.URL,
+		AuthMethod: JMAPAuthBasic,
+		Username:   "alice",
+		WebmailURL: "https://webmail.example.com",
+	}, "Alice@Example.com", "secret-pass")
+	if err != nil {
+		t.Fatalf("AddJMAP(basic) failed: %v", err)
+	}
+	if !res.Created || res.Email != "alice@example.com" {
+		t.Fatalf("unexpected AddJMAP result: %+v", res)
+	}
+
+	acct, err := db.Account.Get(context.Background(), uuid.MustParse(res.AccountID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := JMAPConfigFromMap(acct.Config, acct.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.SessionURL != srv.URL+"/.well-known/jmap" || decoded.AccountID != "u123" || decoded.Username != "alice" {
+		t.Fatalf("unexpected stored config: %+v", decoded)
+	}
+	storedSecret, err := keyring.Get(res.AccountID, keyring.KeyJMAPSecret)
+	if err != nil || storedSecret != "secret-pass" {
+		t.Fatalf("keyring secret = %q, err=%v", storedSecret, err)
+	}
+
+	// 2. Bearer auth fails cleanly with bad token and updates cleanly with good token.
+	wantAuth = "Bearer tok-42"
+	if _, err := TestJMAP(context.Background(), JMAPConfig{
+		SessionURL: srv.URL + "/jmap/session",
+		AuthMethod: JMAPAuthBearer,
+	}, "alice@example.com", "wrong-tok"); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("expected 401 auth error, got: %v", err)
+	}
+
+	res2, err := AddJMAP(context.Background(), db, JMAPConfig{
+		SessionURL: srv.URL + "/jmap/session",
+		AuthMethod: JMAPAuthBearer,
+	}, "alice@example.com", "tok-42")
+	if err != nil {
+		t.Fatalf("AddJMAP(bearer update) failed: %v", err)
+	}
+	if res2.Created || res2.AccountID != res.AccountID {
+		t.Fatalf("expected update of existing account, got %+v", res2)
+	}
+}

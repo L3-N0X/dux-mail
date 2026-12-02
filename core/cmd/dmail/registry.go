@@ -19,6 +19,7 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/provider"
 	"github.com/arqueon/dux-mail/core/internal/provider/gmail"
 	"github.com/arqueon/dux-mail/core/internal/provider/imap"
+	"github.com/arqueon/dux-mail/core/internal/provider/jmap"
 	"github.com/arqueon/dux-mail/core/internal/provider/microsoft"
 )
 
@@ -166,6 +167,20 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 			SMTPPassword: smtpPW,
 			BodyCapBytes: r.cfg.BodyCapKB * 1024,
 		}), nil
+	case account.TypeJmap:
+		jmapCfg, err := accounts.JMAPConfigFromMap(a.Config, a.Email)
+		if err != nil {
+			return nil, err
+		}
+		secret, err := keyring.Get(a.ID.String(), keyring.KeyJMAPSecret)
+		if err != nil || secret == "" {
+			return nil, fmt.Errorf("missing JMAP credentials in keyring for %s", a.Email)
+		}
+		return jmap.New(a.ID.String(), a.Email, jmap.Options{
+			Config:       jmapCfg,
+			Secret:       secret,
+			BodyCapBytes: r.cfg.BodyCapKB * 1024,
+		})
 	default:
 		return nil, fmt.Errorf("unknown account type %q", a.Type)
 	}
