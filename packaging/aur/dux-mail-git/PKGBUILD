@@ -1,7 +1,7 @@
 # Maintainer: arqueon <arqueonautis@gmail.com>
 pkgname=dux-mail-git
 pkgver=r126.edb1e01
-pkgrel=3
+pkgrel=4
 pkgdesc="Multi-account Linux mail app (Gmail, Graph, IMAP/SMTP) with Go daemon, Quickshell UI, rich composer, and MCP server (git)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/arqueon/dux-mail"
