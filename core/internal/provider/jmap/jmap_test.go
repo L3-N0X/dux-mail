@@ -41,6 +41,8 @@ type fakeJMAPServer struct {
 	submittedMIME        [][]byte
 	failNextStatus       int
 	maxMailboxesPerEmail int
+	searchSnippets       map[string]map[string]string // emailID -> {subject, preview}
+	disableSearchSnippet bool
 }
 
 func newFakeJMAPServer(t *testing.T) *fakeJMAPServer {
@@ -299,6 +301,16 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				return out
+			}
+		}
+		if ref, ok := args["#emailIds"].(map[string]any); ok {
+			resOf, _ := ref["resultOf"].(string)
+			path, _ := ref["path"].(string)
+			prev := resultsByCall[resOf]
+			if path == "/ids" {
+				if ids, ok := prev["ids"].([]string); ok {
+					return ids
+				}
 			}
 		}
 		return nil
@@ -576,6 +588,28 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 			respArgs = map[string]any{
 				"accountId": "acct1",
 				"created":   created,
+			}
+		case "SearchSnippet/get":
+			if f.disableSearchSnippet {
+				respName = "error"
+				respArgs = map[string]any{"type": "unknownMethod"}
+			} else {
+				ids := resolveIDs(args)
+				list := make([]map[string]any, 0, len(ids))
+				for _, id := range ids {
+					if sn, ok := f.searchSnippets[id]; ok {
+						list = append(list, map[string]any{
+							"emailId": id,
+							"subject": sn["subject"],
+							"preview": sn["preview"],
+						})
+					}
+				}
+				respName = "SearchSnippet/get"
+				respArgs = map[string]any{
+					"accountId": "acct1",
+					"list":      list,
+				}
 			}
 		case "EmailSubmission/set":
 			respName = "EmailSubmission/set"

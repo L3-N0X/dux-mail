@@ -953,31 +953,6 @@ func (p *Provider) FetchAttachment(ctx context.Context, messageID, attachmentID,
 	return raw, classify(err)
 }
 
-// SearchRemote implements provider.RemoteSearcher via JMAP Email/query text filter.
-func (p *Provider) SearchRemote(ctx context.Context, query string, limit int) (provider.Changes, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return provider.Changes{Backfill: true}, nil
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	roles, err := p.resolveMailboxes(ctx, false)
-	if err != nil {
-		return provider.Changes{}, classify(err)
-	}
-	threadIDs, _, err := p.queryThreads(ctx, &email.FilterCondition{Text: query}, 0, uint64(limit))
-	if err != nil {
-		return provider.Changes{}, classify(err)
-	}
-	unknown := provider.FilterUnknownThreads(ctx, threadIDs)
-	deltas, _, _, err := p.fetchThreads(ctx, unknown, roles)
-	if err != nil {
-		return provider.Changes{}, classify(err)
-	}
-	return provider.Changes{Backfill: true, Upserted: deltas}, nil
-}
-
 type pageCursor struct {
 	Account  string `json:"account"`
 	Position int64  `json:"position"`
