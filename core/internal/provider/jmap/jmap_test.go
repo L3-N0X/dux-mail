@@ -319,34 +319,39 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		case "Email/query":
 			filter, _ := args["filter"].(map[string]any)
-			inMB, _ := filter["inMailbox"].(string)
-			textQ, _ := filter["text"].(string)
+			collapse, _ := args["collapseThreads"].(bool)
 			seenThreads := map[string]bool{}
 			var ids []string
 			for id, em := range f.emails {
-				mbs, _ := em["mailboxIds"].(map[string]bool)
-				if inMB != "" && !mbs[inMB] {
+				if !matchFakeEmailFilter(em, filter) {
 					continue
 				}
-				if textQ != "" {
-					subj, _ := em["subject"].(string)
-					prev, _ := em["preview"].(string)
-					if !strings.Contains(strings.ToLower(subj+" "+prev), strings.ToLower(textQ)) {
+				if collapse {
+					tid, _ := em["threadId"].(string)
+					if seenThreads[tid] {
 						continue
 					}
+					seenThreads[tid] = true
 				}
-				tid, _ := em["threadId"].(string)
-				if seenThreads[tid] {
-					continue
-				}
-				seenThreads[tid] = true
 				ids = append(ids, id)
+			}
+			pos := 0
+			if pVal, ok := args["position"].(float64); ok && int(pVal) > 0 {
+				pos = int(pVal)
+			}
+			if pos > len(ids) {
+				ids = nil
+			} else {
+				ids = ids[pos:]
+			}
+			if limVal, ok := args["limit"].(float64); ok && int(limVal) > 0 && len(ids) > int(limVal) {
+				ids = ids[:int(limVal)]
 			}
 			respName = "Email/query"
 			respArgs = map[string]any{
 				"accountId":  "acct1",
 				"queryState": "q1",
-				"position":   0,
+				"position":   pos,
 				"ids":        ids,
 			}
 		case "Thread/get":
@@ -453,12 +458,94 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+			var destroyed []string
+			notDestroyed := map[string]any{}
+			if destRaw, ok := args["destroy"].([]any); ok {
+				for _, v := range destRaw {
+					id, _ := v.(string)
+					if _, exists := f.emails[id]; exists {
+						delete(f.emails, id)
+						destroyed = append(destroyed, id)
+						f.destroyedEmails = append(f.destroyedEmails, id)
+					} else {
+						notDestroyed[id] = map[string]any{"type": "notFound"}
+					}
+				}
+			}
 			respName = "Email/set"
 			respArgs = map[string]any{
-				"accountId": "acct1",
-				"oldState":  f.emailState,
-				"newState":  f.emailState,
-				"updated":   updated,
+				"accountId":    "acct1",
+				"oldState":     f.emailState,
+				"newState":     f.emailState,
+				"updated":      updated,
+				"destroyed":    destroyed,
+				"notDestroyed": notDestroyed,
+			}
+		case "Mailbox/set":
+			created := map[string]any{}
+			updated := map[string]any{}
+			var destroyed []string
+			notDestroyed := map[string]any{}
+			if createArg, ok := args["create"].(map[string]any); ok {
+				for k, v := range createArg {
+					mb, _ := v.(map[string]any)
+					newID := "mb-created-" + k
+					entry := map[string]any{
+						"id":   newID,
+						"name": mb["name"],
+					}
+					if role, ok := mb["role"]; ok {
+						entry["role"] = role
+					}
+					if pid, ok := mb["parentId"]; ok {
+						entry["parentId"] = pid
+					}
+					f.mailboxes = append(f.mailboxes, entry)
+					created[k] = map[string]any{"id": newID}
+				}
+			}
+			if updArg, ok := args["update"].(map[string]any); ok {
+				for id, rawPatch := range updArg {
+					patch, _ := rawPatch.(map[string]any)
+					for _, mb := range f.mailboxes {
+						if mb["id"] == id {
+							for pk, pv := range patch {
+								mb[pk] = pv
+							}
+							updated[id] = nil
+						}
+					}
+				}
+			}
+			if destArg, ok := args["destroy"].([]any); ok {
+				for _, v := range destArg {
+					id, _ := v.(string)
+					found := false
+					next := f.mailboxes[:0]
+					for _, mb := range f.mailboxes {
+						if mb["id"] == id {
+							found = true
+							continue
+						}
+						next = append(next, mb)
+					}
+					f.mailboxes = next
+					if found {
+						destroyed = append(destroyed, id)
+					} else {
+						notDestroyed[id] = map[string]any{"type": "notFound"}
+					}
+				}
+			}
+			respName = "Mailbox/set"
+			respArgs = map[string]any{
+				"accountId":    "acct1",
+				"oldState":     "mb1",
+				"newState":     "mb2",
+				"created":      created,
+				"updated":      updated,
+				"destroyed":    destroyed,
+				"notDestroyed": notDestroyed,
 			}
 		case "Identity/get":
 			respName = "Identity/get"
@@ -478,7 +565,7 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 				if raw, ok := f.blobs[blobID]; ok {
 					f.submittedMIME = append(f.submittedMIME, raw)
 				}
-				created[k] = map[string]any{"id": "E-imported"}
+				created[k] = map[string]any{"id": "E-imported", "threadId": "T-imported"}
 			}
 			respName = "Email/import"
 			respArgs = map[string]any{
@@ -507,6 +594,64 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 		"methodResponses": responses,
 		"sessionState":    "sess-1",
 	})
+}
+
+func matchFakeEmailFilter(em map[string]any, filter map[string]any) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	if op, ok := filter["operator"].(string); ok {
+		conds, _ := filter["conditions"].([]any)
+		switch op {
+		case "AND":
+			for _, c := range conds {
+				cm, _ := c.(map[string]any)
+				if !matchFakeEmailFilter(em, cm) {
+					return false
+				}
+			}
+			return true
+		case "OR":
+			for _, c := range conds {
+				cm, _ := c.(map[string]any)
+				if matchFakeEmailFilter(em, cm) {
+					return true
+				}
+			}
+			return false
+		case "NOT":
+			for _, c := range conds {
+				cm, _ := c.(map[string]any)
+				if matchFakeEmailFilter(em, cm) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	mbs, _ := em["mailboxIds"].(map[string]bool)
+	kw, _ := em["keywords"].(map[string]bool)
+	if inMB, ok := filter["inMailbox"].(string); ok && inMB != "" && !mbs[inMB] {
+		return false
+	}
+	if otherRaw, ok := filter["inMailboxOtherThan"].([]any); ok {
+		for _, v := range otherRaw {
+			if s, ok := v.(string); ok && mbs[s] {
+				return false
+			}
+		}
+	}
+	if hk, ok := filter["hasKeyword"].(string); ok && hk != "" && !kw[hk] {
+		return false
+	}
+	if textQ, ok := filter["text"].(string); ok && textQ != "" {
+		subj, _ := em["subject"].(string)
+		prev, _ := em["preview"].(string)
+		if !strings.Contains(strings.ToLower(subj+" "+prev), strings.ToLower(textQ)) {
+			return false
+		}
+	}
+	return true
 }
 
 func newTestProvider(t *testing.T, f *fakeJMAPServer) *Provider {

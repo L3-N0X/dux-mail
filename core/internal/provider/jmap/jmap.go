@@ -35,6 +35,7 @@ const (
 // Compile-time interface assertions.
 var (
 	_ provider.Provider          = (*Provider)(nil)
+	_ provider.DraftManager      = (*Provider)(nil)
 	_ provider.AttachmentFetcher = (*Provider)(nil)
 	_ provider.RemoteSearcher    = (*Provider)(nil)
 	_ provider.ArchivedPager     = (*Provider)(nil)
