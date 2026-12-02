@@ -53,6 +53,9 @@ type Options struct {
 	BodyCapBytes int
 	// MonitoredLabels holds additional custom mailbox IDs synced alongside Inbox/Junk.
 	MonitoredLabels []string
+	// InitialMailboxLimit bounds how many threads per monitored mailbox are
+	// fetched during an initial full sync (<=0 uses Config.InitialMailboxLimit or 200).
+	InitialMailboxLimit int
 	// HTTPClient optionally overrides the HTTP transport (primarily for tests).
 	HTTPClient *http.Client
 }
@@ -71,12 +74,14 @@ type mailboxRoles struct {
 // Provider implements provider.Provider for one JMAP account.
 // Safe for concurrent use by the sync loop and pending-op executor.
 type Provider struct {
-	accountID       string
-	email           string
-	cfg             accounts.JMAPConfig
-	client          *Client
-	bodyCap         int
-	monitoredLabels []string
+	accountID           string
+	email               string
+	cfg                 accounts.JMAPConfig
+	client              *Client
+	bodyCap             int
+	monitoredLabels     []string
+	initialMailboxLimit int
+	syncBatchRequests   int // <=0 uses defaultSyncBatchRequests (for tests)
 
 	mbMu    gosync.Mutex
 	roles   *mailboxRoles
@@ -102,13 +107,21 @@ func New(accountID, emailAddr string, opts Options) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	mailboxLimit := opts.InitialMailboxLimit
+	if mailboxLimit <= 0 {
+		mailboxLimit = opts.Config.InitialMailboxLimit
+	}
+	if mailboxLimit <= 0 {
+		mailboxLimit = defaultInitialMailboxLimit
+	}
 	return &Provider{
-		accountID:       accountID,
-		email:           emailAddr,
-		cfg:             opts.Config,
-		client:          cli,
-		bodyCap:         bodyCap,
-		monitoredLabels: append([]string(nil), opts.MonitoredLabels...),
+		accountID:           accountID,
+		email:               emailAddr,
+		cfg:                 opts.Config,
+		client:              cli,
+		bodyCap:             bodyCap,
+		monitoredLabels:     append([]string(nil), opts.MonitoredLabels...),
+		initialMailboxLimit: mailboxLimit,
 	}, nil
 }
 

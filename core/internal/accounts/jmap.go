@@ -47,6 +47,9 @@ type JMAPConfig struct {
 	AccountID string `json:"accountId,omitempty"`
 	// WebmailURL optionally opens the server's webmail in the browser.
 	WebmailURL string `json:"webmailUrl,omitempty"`
+	// InitialMailboxLimit bounds how many threads per monitored mailbox are
+	// pulled during an initial full sync (0 uses the provider default of 200).
+	InitialMailboxLimit int `json:"initialMailboxLimit,omitempty"`
 }
 
 // JMAPPreset pre-fills the JMAP setup form for well-known servers.
@@ -139,6 +142,9 @@ func (c *JMAPConfig) normalize(email string) error {
 	}
 	c.AccountID = strings.TrimSpace(c.AccountID)
 	c.WebmailURL = strings.TrimSpace(c.WebmailURL)
+	if c.InitialMailboxLimit < 0 {
+		c.InitialMailboxLimit = 0
+	}
 	return nil
 }
 
@@ -156,6 +162,9 @@ func (c *JMAPConfig) toMap() map[string]any {
 	if c.WebmailURL != "" {
 		m["webmailUrl"] = c.WebmailURL
 	}
+	if c.InitialMailboxLimit > 0 {
+		m["initialMailboxLimit"] = c.InitialMailboxLimit
+	}
 	return m
 }
 
@@ -168,6 +177,12 @@ func JMAPConfigFromMap(m map[string]any, email string) (JMAPConfig, error) {
 		cfg.Username, _ = m["username"].(string)
 		cfg.AccountID, _ = m["accountId"].(string)
 		cfg.WebmailURL, _ = m["webmailUrl"].(string)
+		switch v := m["initialMailboxLimit"].(type) {
+		case float64:
+			cfg.InitialMailboxLimit = int(v)
+		case int:
+			cfg.InitialMailboxLimit = v
+		}
 	}
 	if err := cfg.normalize(email); err != nil {
 		return JMAPConfig{}, err

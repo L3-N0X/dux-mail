@@ -15,13 +15,16 @@ import (
 )
 
 const (
-	// initialMailboxLimit bounds how many threads per monitored mailbox are
-	// pulled during an initial full sync so huge mailboxes load promptly.
-	initialMailboxLimit = 200
-	queryBatchSize      = 50
-	threadFetchBatch    = 25
-	emailFetchBatch     = 50
-	changesBatchSize    = 200
+	// defaultInitialMailboxLimit bounds how many threads per monitored mailbox
+	// are pulled during an initial full sync so huge mailboxes load promptly.
+	defaultInitialMailboxLimit = 200
+	queryBatchSize             = 50
+	threadFetchBatch           = 25
+	emailFetchBatch            = 50
+	changesBatchSize           = 200
+
+	syncCheckpointPrefix     = "jmap-sync-v1:"
+	defaultSyncBatchRequests = 15
 )
 
 // syncCursor is the durable JMAP state persisted in Account.sync_cursor.
@@ -31,12 +34,41 @@ type syncCursor struct {
 	ThreadState string `json:"threadState"`
 }
 
-// Sync performs either an initial full snapshot (when cursor is empty or
-// invalid/expired) or an incremental delta using Email/changes + Thread/changes.
+// fullSyncCheckpoint persists mid-full-sync pagination and thread-hydration
+// progress in Account.sync_cursor so large initial syncs commit durable
+// Incomplete batches and resume cleanly across errors or restarts.
+type fullSyncCheckpoint struct {
+	Account     string   `json:"account"`
+	EmailState  string   `json:"emailState"`
+	ThreadState string   `json:"threadState"`
+	Mailboxes   []string `json:"mailboxes"`
+	MailboxIdx  int      `json:"mailboxIdx"`
+	Position    int64    `json:"position"`
+	Pending     []string `json:"pending,omitempty"`
+	Done        []string `json:"done,omitempty"`
+	Seen        []string `json:"seen,omitempty"`
+}
+
+// Sync performs either an initial/resumed full snapshot (when cursor is empty,
+// a checkpoint, or invalid/expired) or an incremental delta using
+// Email/changes + Thread/changes.
 func (p *Provider) Sync(ctx context.Context, cursor string) (provider.Changes, string, error) {
 	roles, err := p.resolveMailboxes(ctx, cursor == "")
 	if err != nil {
 		return provider.Changes{}, cursor, classify(err)
+	}
+
+	if strings.HasPrefix(cursor, syncCheckpointPrefix) {
+		var state fullSyncCheckpoint
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(cursor, syncCheckpointPrefix)), &state); err == nil &&
+			state.Account == p.accountID &&
+			state.EmailState != "" &&
+			state.ThreadState != "" &&
+			state.MailboxIdx >= 0 && state.MailboxIdx <= len(state.Mailboxes) {
+			return p.resumeFullSync(ctx, state, roles)
+		}
+		// Corrupt or foreign checkpoint: start a fresh full snapshot.
+		return p.startFullSync(ctx, roles)
 	}
 
 	if cursor != "" {
@@ -56,10 +88,10 @@ func (p *Provider) Sync(ctx context.Context, cursor string) (provider.Changes, s
 		}
 	}
 
-	return p.fullSync(ctx, roles)
+	return p.startFullSync(ctx, roles)
 }
 
-func (p *Provider) fullSync(ctx context.Context, roles mailboxRoles) (provider.Changes, string, error) {
+func (p *Provider) startFullSync(ctx context.Context, roles mailboxRoles) (provider.Changes, string, error) {
 	// Capture the current Email & Thread states before querying so any email
 	// arriving concurrently during the snapshot is picked up on the next
 	// incremental sync rather than silently skipped.
@@ -68,12 +100,12 @@ func (p *Provider) fullSync(ctx context.Context, roles mailboxRoles) (provider.C
 		return provider.Changes{}, "", classify(err)
 	}
 
-	var monitored []gojmap.ID
+	var monitored []string
 	monSeen := map[gojmap.ID]bool{}
 	addMon := func(id gojmap.ID) {
 		if id != "" && !monSeen[id] {
 			monSeen[id] = true
-			monitored = append(monitored, id)
+			monitored = append(monitored, string(id))
 		}
 	}
 	addMon(roles.Inbox)
@@ -82,53 +114,119 @@ func (p *Provider) fullSync(ctx context.Context, roles mailboxRoles) (provider.C
 		addMon(gojmap.ID(strings.TrimSpace(lbl)))
 	}
 
-	seenThreads := map[string]bool{}
-	var allThreadIDs []string
-	for _, mbID := range monitored {
-		var pos int64
-		for len(allThreadIDs) < initialMailboxLimit*len(monitored) && pos < initialMailboxLimit {
-			if err := ctx.Err(); err != nil {
-				return provider.Changes{}, "", classify(err)
-			}
-			limit := uint64(min(queryBatchSize, initialMailboxLimit-int(pos)))
-			tids, rawCount, err := p.queryThreads(ctx, &email.FilterCondition{InMailbox: mbID}, pos, limit)
-			if err != nil {
-				return provider.Changes{}, "", classify(err)
-			}
-			for _, tid := range tids {
-				if !seenThreads[tid] {
-					seenThreads[tid] = true
-					allThreadIDs = append(allThreadIDs, tid)
-				}
-			}
-			if rawCount < int(limit) {
-				break
-			}
-			pos += int64(rawCount)
-		}
-	}
-
-	deltas, _, _, err := p.fetchThreads(ctx, allThreadIDs, roles)
-	if err != nil {
-		return provider.Changes{}, "", classify(err)
-	}
-
-	snapshotIDs := make([]string, 0, len(deltas))
-	for _, d := range deltas {
-		snapshotIDs = append(snapshotIDs, d.ThreadID)
-	}
-
-	p.recordSyncedState(emailState, threadState)
-	nextCursor, _ := json.Marshal(syncCursor{
+	return p.resumeFullSync(ctx, fullSyncCheckpoint{
 		Account:     p.accountID,
 		EmailState:  emailState,
 		ThreadState: threadState,
-	})
-	return provider.Changes{
-		FullResync:        true,
-		Upserted:          deltas,
-		SnapshotThreadIDs: snapshotIDs,
-	}, string(nextCursor), nil
+		Mailboxes:   monitored,
+	}, roles)
+}
+
+func (p *Provider) resumeFullSync(ctx context.Context, state fullSyncCheckpoint, roles mailboxRoles) (provider.Changes, string, error) {
+	changes := provider.Changes{FullResync: true}
+	checkpoint := func(err error) (provider.Changes, string, error) {
+		changes.Incomplete = true
+		raw, _ := json.Marshal(state)
+		if err != nil {
+			err = classify(err)
+		}
+		return changes, syncCheckpointPrefix + string(raw), err
+	}
+
+	mailboxLimit := p.initialMailboxLimit
+	if mailboxLimit <= 0 {
+		mailboxLimit = defaultInitialMailboxLimit
+	}
+	batchBudget := p.syncBatchRequests
+	if batchBudget <= 0 {
+		batchBudget = defaultSyncBatchRequests
+	}
+
+	done := make(map[string]bool, len(state.Done))
+	for _, id := range state.Done {
+		done[id] = true
+	}
+	pendingSet := make(map[string]bool, len(state.Pending))
+	for _, id := range state.Pending {
+		pendingSet[id] = true
+	}
+
+	requests := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return checkpoint(err)
+		}
+		if requests >= batchBudget {
+			return checkpoint(nil)
+		}
+
+		if len(state.Pending) == 0 {
+			if state.MailboxIdx < len(state.Mailboxes) {
+				mbID := gojmap.ID(state.Mailboxes[state.MailboxIdx])
+				remaining := mailboxLimit - int(state.Position)
+				if remaining <= 0 {
+					state.MailboxIdx++
+					state.Position = 0
+					continue
+				}
+				limit := uint64(min(queryBatchSize, remaining))
+				tids, rawCount, err := p.queryThreads(ctx, &email.FilterCondition{InMailbox: mbID}, state.Position, limit)
+				requests++
+				if err != nil {
+					return checkpoint(err)
+				}
+				for _, tid := range tids {
+					if tid != "" && !done[tid] && !pendingSet[tid] {
+						pendingSet[tid] = true
+						state.Pending = append(state.Pending, tid)
+					}
+				}
+				state.Position += int64(rawCount)
+				if rawCount < int(limit) || int(state.Position) >= mailboxLimit {
+					state.MailboxIdx++
+					state.Position = 0
+				}
+				continue
+			}
+
+			// All monitored mailboxes queried and all pending threads hydrated.
+			p.recordSyncedState(state.EmailState, state.ThreadState)
+			nextCursor, _ := json.Marshal(syncCursor{
+				Account:     p.accountID,
+				EmailState:  state.EmailState,
+				ThreadState: state.ThreadState,
+			})
+			changes.SnapshotThreadIDs = state.Seen
+			return changes, string(nextCursor), nil
+		}
+
+		// Hydrate the next batch of pending threads.
+		end := min(threadFetchBatch, len(state.Pending))
+		batch := make([]string, 0, end)
+		for _, tid := range state.Pending[:end] {
+			if !done[tid] {
+				batch = append(batch, tid)
+			}
+		}
+		if len(batch) == 0 {
+			state.Pending = state.Pending[end:]
+			continue
+		}
+		deltas, _, _, err := p.fetchThreads(ctx, batch, roles)
+		requests += 2
+		if err != nil {
+			return checkpoint(err)
+		}
+		state.Pending = state.Pending[end:]
+		for _, tid := range batch {
+			done[tid] = true
+			state.Done = append(state.Done, tid)
+		}
+		for _, d := range deltas {
+			changes.Upserted = append(changes.Upserted, d)
+			state.Seen = append(state.Seen, d.ThreadID)
+		}
+	}
 }
 
 func (p *Provider) incrementalSync(ctx context.Context, cur syncCursor, roles mailboxRoles) (provider.Changes, string, error) {
