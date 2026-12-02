@@ -59,6 +59,9 @@ type Options struct {
 	InitialMailboxLimit int
 	// HTTPClient optionally overrides the HTTP transport (primarily for tests).
 	HTTPClient *http.Client
+	// AuthHeaderFunc optionally supplies a dynamic Authorization header
+	// (e.g. OAuth Bearer token) for WebSocket push connections (RFC 8887).
+	AuthHeaderFunc func(ctx context.Context) (string, error)
 }
 
 type mailboxRoles struct {
@@ -111,6 +114,7 @@ func New(accountID, emailAddr string, opts Options) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	cli.authHeaderFunc = opts.AuthHeaderFunc
 	mailboxLimit := opts.InitialMailboxLimit
 	if mailboxLimit <= 0 {
 		mailboxLimit = opts.Config.InitialMailboxLimit

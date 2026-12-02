@@ -55,6 +55,9 @@ type JMAPConfig struct {
 	// InitialMailboxLimit bounds how many threads per monitored mailbox are
 	// pulled during an initial full sync (0 uses the provider default of 200).
 	InitialMailboxLimit int `json:"initialMailboxLimit,omitempty"`
+	// PushTransport selects the JMAP push transport: "auto" (default, SSE with
+	// WebSocket fallback), "eventsource", or "websocket" (RFC 8887).
+	PushTransport string `json:"pushTransport,omitempty"`
 	// ReadOnly caches whether the JMAP account reported isReadOnly=true.
 	ReadOnly bool `json:"readOnly,omitempty"`
 	// NoSubmission caches whether the JMAP server/account lacked urn:ietf:params:jmap:submission.
@@ -165,6 +168,16 @@ func (c *JMAPConfig) normalize(email string) error {
 	if c.InitialMailboxLimit < 0 {
 		c.InitialMailboxLimit = 0
 	}
+	switch strings.ToLower(strings.TrimSpace(c.PushTransport)) {
+	case "", "auto":
+		c.PushTransport = ""
+	case "eventsource", "sse":
+		c.PushTransport = "eventsource"
+	case "websocket", "ws":
+		c.PushTransport = "websocket"
+	default:
+		return fmt.Errorf("unknown JMAP push transport %q (auto|eventsource|websocket)", c.PushTransport)
+	}
 	return nil
 }
 
@@ -184,6 +197,9 @@ func (c *JMAPConfig) toMap() map[string]any {
 	}
 	if c.InitialMailboxLimit > 0 {
 		m["initialMailboxLimit"] = c.InitialMailboxLimit
+	}
+	if c.PushTransport != "" {
+		m["pushTransport"] = c.PushTransport
 	}
 	if c.ReadOnly {
 		m["readOnly"] = true
@@ -221,6 +237,7 @@ func JMAPConfigFromMap(m map[string]any, email string) (JMAPConfig, error) {
 		case int:
 			cfg.InitialMailboxLimit = v
 		}
+		cfg.PushTransport, _ = m["pushTransport"].(string)
 		cfg.ReadOnly, _ = m["readOnly"].(bool)
 		cfg.NoSubmission, _ = m["noSubmission"].(bool)
 		cfg.OAuthIssuer, _ = m["oauthIssuer"].(string)

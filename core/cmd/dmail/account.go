@@ -112,6 +112,7 @@ func accountCmd() *cobra.Command {
 	addJMAP.Flags().String("client-id", "", "OAuth 2.0 / OIDC client ID (for --auth oauth)")
 	addJMAP.Flags().String("client-secret", "", "optional OAuth 2.0 / OIDC client secret (for --auth oauth)")
 	addJMAP.Flags().StringSlice("oauth-scope", nil, "optional OAuth scopes (defaults to server discovery)")
+	addJMAP.Flags().String("push-transport", "", "push transport: auto|eventsource|websocket (default auto)")
 
 	// dcal-parity subcommand groups: `dmail account setup google|microsoft`
 	// and `dmail account add google|microsoft|imap|jmap`.
@@ -345,6 +346,9 @@ func runAccountAddJMAP(c *cobra.Command, email string) error {
 	}
 	if v, _ := c.Flags().GetString("webmail"); v != "" {
 		cfg.WebmailURL = v
+	}
+	if v, _ := c.Flags().GetString("push-transport"); v != "" {
+		cfg.PushTransport = v
 	}
 
 	if strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), accounts.JMAPAuthOAuth) {

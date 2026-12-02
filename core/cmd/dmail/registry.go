@@ -198,10 +198,20 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 			if err != nil {
 				return nil, err
 			}
+			ts, _ := broker.TokenSource(ctx, a.ID.String())
 			r.mu.Lock()
 			r.clients[a.ID] = hc
 			r.mu.Unlock()
 			opts.HTTPClient = hc
+			if ts != nil {
+				opts.AuthHeaderFunc = func(context.Context) (string, error) {
+					tok, terr := ts.Token()
+					if terr != nil {
+						return "", terr
+					}
+					return "Bearer " + tok.AccessToken, nil
+				}
+			}
 		} else {
 			secret, err := keyring.Get(a.ID.String(), keyring.KeyJMAPSecret)
 			if err != nil || secret == "" {

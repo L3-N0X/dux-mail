@@ -3,6 +3,8 @@ package jmap
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,13 +21,22 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/accounts"
 )
 
+const websocketCapURI gojmap.URI = "urn:ietf:params:jmap:websocket"
+
+// WebSocketCapability represents the RFC 8887 session capability object.
+type WebSocketCapability struct {
+	URL          string `json:"url"`
+	SupportsPush bool   `json:"supportsPush"`
+}
+
 // Client wraps go-jmap wire types with context-aware session discovery,
 // RFC 7807 / RFC 8620 error decoding, and authenticated blob upload/download.
 // Safe for concurrent use across the sync loop and pending-op executor.
 type Client struct {
-	cfg        accounts.JMAPConfig
-	secret     string
-	httpClient *http.Client
+	cfg            accounts.JMAPConfig
+	secret         string
+	httpClient     *http.Client
+	authHeaderFunc func(ctx context.Context) (string, error)
 
 	mu        gosync.Mutex
 	session   *gojmap.Session
@@ -202,6 +213,56 @@ func (c *Client) EventSourceInfo(ctx context.Context, refresh bool) (string, goj
 		return "", "", err
 	}
 	return strings.TrimSpace(sess.EventSourceURL), acctID, nil
+}
+
+// PushEndpoints returns both the EventSource URL template and any RFC 8887
+// WebSocket push URL advertised by the session, along with the accountId.
+func (c *Client) PushEndpoints(ctx context.Context, refresh bool) (eventSourceURL string, wsURL string, acctID gojmap.ID, err error) {
+	var sess *gojmap.Session
+	if refresh {
+		sess, acctID, err = c.refreshSession(ctx)
+	} else {
+		sess, acctID, err = c.ensureSession(ctx)
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	eventSourceURL = strings.TrimSpace(sess.EventSourceURL)
+	if raw, ok := sess.RawCapabilities[websocketCapURI]; ok && len(raw) > 0 {
+		var wsCap WebSocketCapability
+		if json.Unmarshal(raw, &wsCap) == nil && wsCap.SupportsPush && strings.TrimSpace(wsCap.URL) != "" {
+			wsURL = strings.TrimSpace(wsCap.URL)
+		}
+	}
+	return eventSourceURL, wsURL, acctID, nil
+}
+
+// AuthHeader returns the HTTP Authorization header value for authenticating
+// out-of-band transports such as JMAP over WebSocket (RFC 8887).
+func (c *Client) AuthHeader(ctx context.Context) (string, error) {
+	if c.authHeaderFunc != nil {
+		return c.authHeaderFunc(ctx)
+	}
+	switch c.cfg.AuthMethod {
+	case accounts.JMAPAuthBearer:
+		if c.secret != "" {
+			return "Bearer " + c.secret, nil
+		}
+	case accounts.JMAPAuthBasic, "":
+		if c.secret != "" {
+			cred := base64.StdEncoding.EncodeToString([]byte(c.cfg.Username + ":" + c.secret))
+			return "Basic " + cred, nil
+		}
+	}
+	return "", nil
+}
+
+// TLSConfigForHost returns a TLS config consistent with this client's HTTP transport.
+func (c *Client) TLSConfigForHost(host string) *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: accounts.IsLoopbackHost(host),
+	}
 }
 
 // StreamClient returns a shallow copy of the authenticated HTTP client with
