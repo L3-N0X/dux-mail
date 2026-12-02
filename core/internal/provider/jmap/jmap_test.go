@@ -37,9 +37,10 @@ type fakeJMAPServer struct {
 	createdThreads  []string
 	updatedThreads  []string
 	destroyedThrds  []string
-	lastPatches     map[string]map[string]any
-	submittedMIME   [][]byte
-	failNextStatus  int
+	lastPatches          map[string]map[string]any
+	submittedMIME        [][]byte
+	failNextStatus       int
+	maxMailboxesPerEmail int
 }
 
 func newFakeJMAPServer(t *testing.T) *fakeJMAPServer {
@@ -196,6 +197,10 @@ func (f *fakeJMAPServer) handle(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case r.URL.Path == "/jmap/session":
+		mailCap := map[string]any{}
+		if f.maxMailboxesPerEmail > 0 {
+			mailCap["maxMailboxesPerEmail"] = f.maxMailboxesPerEmail
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"capabilities": map[string]any{
@@ -208,7 +213,7 @@ func (f *fakeJMAPServer) handle(w http.ResponseWriter, r *http.Request) {
 					"name":       "alice@example.com",
 					"isPersonal": true,
 					"accountCapabilities": map[string]any{
-						"urn:ietf:params:jmap:mail":       map[string]any{},
+						"urn:ietf:params:jmap:mail":       mailCap,
 						"urn:ietf:params:jmap:submission": map[string]any{},
 					},
 				},

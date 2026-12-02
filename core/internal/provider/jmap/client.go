@@ -134,6 +134,23 @@ func (c *Client) HasSubmission(ctx context.Context) (bool, error) {
 	return ok, nil
 }
 
+// MailCapability returns the decoded urn:ietf:params:jmap:mail account
+// capability for the resolved mail account (or nil if absent).
+func (c *Client) MailCapability(ctx context.Context) (*jmapmail.Mail, error) {
+	sess, acctID, err := c.ensureSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	acct, ok := sess.Accounts[acctID]
+	if !ok {
+		return nil, nil
+	}
+	if capVal, ok := acct.Capabilities[jmapmail.URI].(*jmapmail.Mail); ok {
+		return capVal, nil
+	}
+	return nil, nil
+}
+
 // EventSourceInfo returns the session's EventSource URL template and primary
 // mail accountId, refreshing the session if refresh is true or unset.
 func (c *Client) EventSourceInfo(ctx context.Context, refresh bool) (string, gojmap.ID, error) {

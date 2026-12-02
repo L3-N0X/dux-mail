@@ -36,6 +36,8 @@ const (
 var (
 	_ provider.Provider          = (*Provider)(nil)
 	_ provider.DraftManager      = (*Provider)(nil)
+	_ provider.LabelManager      = (*Provider)(nil)
+	_ provider.LabelPager        = (*Provider)(nil)
 	_ provider.AttachmentFetcher = (*Provider)(nil)
 	_ provider.RemoteSearcher    = (*Provider)(nil)
 	_ provider.ArchivedPager     = (*Provider)(nil)
@@ -49,27 +51,32 @@ type Options struct {
 	Secret string
 	// BodyCapBytes truncates distilled plain-text bodies; <=0 uses 32 KiB.
 	BodyCapBytes int
+	// MonitoredLabels holds additional custom mailbox IDs synced alongside Inbox/Junk.
+	MonitoredLabels []string
 	// HTTPClient optionally overrides the HTTP transport (primarily for tests).
 	HTTPClient *http.Client
 }
 
 type mailboxRoles struct {
-	Inbox   gojmap.ID
-	Archive gojmap.ID
-	Trash   gojmap.ID
-	Junk    gojmap.ID
-	Sent    gojmap.ID
-	Drafts  gojmap.ID
+	Inbox     gojmap.ID
+	Archive   gojmap.ID
+	Trash     gojmap.ID
+	Junk      gojmap.ID
+	Sent      gojmap.ID
+	Drafts    gojmap.ID
+	SystemIDs map[gojmap.ID]bool
+	CustomIDs map[gojmap.ID]bool
 }
 
 // Provider implements provider.Provider for one JMAP account.
 // Safe for concurrent use by the sync loop and pending-op executor.
 type Provider struct {
-	accountID string
-	email     string
-	cfg       accounts.JMAPConfig
-	client    *Client
-	bodyCap   int
+	accountID       string
+	email           string
+	cfg             accounts.JMAPConfig
+	client          *Client
+	bodyCap         int
+	monitoredLabels []string
 
 	mbMu    gosync.Mutex
 	roles   *mailboxRoles
@@ -96,11 +103,12 @@ func New(accountID, emailAddr string, opts Options) (*Provider, error) {
 		return nil, err
 	}
 	return &Provider{
-		accountID: accountID,
-		email:     emailAddr,
-		cfg:       opts.Config,
-		client:    cli,
-		bodyCap:   bodyCap,
+		accountID:       accountID,
+		email:           emailAddr,
+		cfg:             opts.Config,
+		client:          cli,
+		bodyCap:         bodyCap,
+		monitoredLabels: append([]string(nil), opts.MonitoredLabels...),
 	}, nil
 }
 
@@ -115,7 +123,8 @@ func (p *Provider) Capabilities() provider.Capability {
 		provider.CapPush |
 		provider.CapHistorySync |
 		provider.CapSendReply |
-		provider.CapCompose
+		provider.CapCompose |
+		provider.CapLabels
 }
 
 // WebLink returns the optional user-configured webmail URL (mailbox-level;
@@ -125,6 +134,32 @@ func (p *Provider) WebLink(_, _ string) (string, bool) {
 		return p.cfg.WebmailURL, true
 	}
 	return "", false
+}
+
+// fetchMailboxes executes Mailbox/get returning every mailbox in the account.
+func (p *Provider) fetchMailboxes(ctx context.Context) ([]*mailbox.Mailbox, error) {
+	acctID, err := p.client.AccountID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req := &gojmap.Request{}
+	callID := req.Invoke(&mailbox.Get{
+		Account:    acctID,
+		Properties: []string{"id", "name", "parentId", "role"},
+	})
+	resp, err := p.client.Do(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := findInvocation(resp, callID, "Mailbox/get")
+	if err != nil {
+		return nil, err
+	}
+	getResp, ok := inv.Args.(*mailbox.GetResponse)
+	if !ok {
+		return nil, fmt.Errorf("jmap: unexpected Mailbox/get response type %T", inv.Args)
+	}
+	return getResp.List, nil
 }
 
 // resolveMailboxes fetches and caches special-use mailbox IDs via Mailbox/get.
@@ -137,32 +172,28 @@ func (p *Provider) resolveMailboxes(ctx context.Context, forceRefresh bool) (mai
 	}
 	p.mbMu.Unlock()
 
-	acctID, err := p.client.AccountID(ctx)
+	list, err := p.fetchMailboxes(ctx)
 	if err != nil {
 		return mailboxRoles{}, err
 	}
 
-	req := &gojmap.Request{}
-	callID := req.Invoke(&mailbox.Get{
-		Account:    acctID,
-		Properties: []string{"id", "name", "role"},
-	})
-	resp, err := p.client.Do(ctx, req)
-	if err != nil {
-		return mailboxRoles{}, err
-	}
-	inv, err := findInvocation(resp, callID, "Mailbox/get")
-	if err != nil {
-		return mailboxRoles{}, err
-	}
-	getResp, ok := inv.Args.(*mailbox.GetResponse)
-	if !ok {
-		return mailboxRoles{}, fmt.Errorf("jmap: unexpected Mailbox/get response type %T", inv.Args)
-	}
+	r := classifyMailboxes(list)
+	p.mbMu.Lock()
+	p.roles = &r
+	p.mbMu.Unlock()
+	return r, nil
+}
 
-	var r mailboxRoles
+func classifyMailboxes(list []*mailbox.Mailbox) mailboxRoles {
+	r := mailboxRoles{
+		SystemIDs: map[gojmap.ID]bool{},
+		CustomIDs: map[gojmap.ID]bool{},
+	}
 	// First pass: authoritative RFC 8621 roles.
-	for _, mb := range getResp.List {
+	for _, mb := range list {
+		if mb == nil {
+			continue
+		}
 		switch mb.Role {
 		case mailbox.RoleInbox:
 			r.Inbox = mb.ID
@@ -177,9 +208,15 @@ func (p *Provider) resolveMailboxes(ctx context.Context, forceRefresh bool) (mai
 		case mailbox.RoleDrafts:
 			r.Drafts = mb.ID
 		}
+		if isSystemMailboxRole(mb.Role) {
+			r.SystemIDs[mb.ID] = true
+		}
 	}
 	// Second pass: case-insensitive name fallbacks when a server omits roles.
-	for _, mb := range getResp.List {
+	for _, mb := range list {
+		if mb == nil {
+			continue
+		}
 		name := strings.ToLower(strings.TrimSpace(mb.Name))
 		switch name {
 		case "inbox":
@@ -208,11 +245,17 @@ func (p *Provider) resolveMailboxes(ctx context.Context, forceRefresh bool) (mai
 			}
 		}
 	}
-
-	p.mbMu.Lock()
-	p.roles = &r
-	p.mbMu.Unlock()
-	return r, nil
+	for _, id := range []gojmap.ID{r.Inbox, r.Archive, r.Trash, r.Junk, r.Sent, r.Drafts} {
+		if id != "" {
+			r.SystemIDs[id] = true
+		}
+	}
+	for _, mb := range list {
+		if mb != nil && mb.ID != "" && !r.SystemIDs[mb.ID] {
+			r.CustomIDs[mb.ID] = true
+		}
+	}
+	return r
 }
 
 // ensureArchiveMailbox returns the archive mailbox ID, creating an "Archive"

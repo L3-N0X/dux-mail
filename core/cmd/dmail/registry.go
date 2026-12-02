@@ -176,11 +176,19 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 		if err != nil || secret == "" {
 			return nil, fmt.Errorf("missing JMAP credentials in keyring for %s", a.Email)
 		}
-		return jmap.New(a.ID.String(), a.Email, jmap.Options{
+		opts := jmap.Options{
 			Config:       jmapCfg,
 			Secret:       secret,
 			BodyCapBytes: r.cfg.BodyCapKB * 1024,
-		})
+		}
+		if labels, ok := a.Config["labels"].([]any); ok {
+			for _, l := range labels {
+				if s, ok := l.(string); ok {
+					opts.MonitoredLabels = append(opts.MonitoredLabels, s)
+				}
+			}
+		}
+		return jmap.New(a.ID.String(), a.Email, opts)
 	default:
 		return nil, fmt.Errorf("unknown account type %q", a.Type)
 	}

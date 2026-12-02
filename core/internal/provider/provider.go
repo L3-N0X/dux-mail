@@ -42,8 +42,8 @@ const (
 	CapUnspam
 	// CapSpam: move threads to the spam folder.
 	CapSpam
-	// CapLabels: user labels can be listed, managed and applied to threads
-	// (see LabelManager and LabelPager). Gmail only.
+	// CapLabels: user labels/mailboxes can be listed, managed and applied to threads
+	// (see LabelManager and LabelPager).
 	CapLabels
 )
 

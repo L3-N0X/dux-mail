@@ -69,11 +69,17 @@ func (p *Provider) fullSync(ctx context.Context, roles mailboxRoles) (provider.C
 	}
 
 	var monitored []gojmap.ID
-	if roles.Inbox != "" {
-		monitored = append(monitored, roles.Inbox)
+	monSeen := map[gojmap.ID]bool{}
+	addMon := func(id gojmap.ID) {
+		if id != "" && !monSeen[id] {
+			monSeen[id] = true
+			monitored = append(monitored, id)
+		}
 	}
-	if roles.Junk != "" {
-		monitored = append(monitored, roles.Junk)
+	addMon(roles.Inbox)
+	addMon(roles.Junk)
+	for _, lbl := range p.monitoredLabels {
+		addMon(gojmap.ID(strings.TrimSpace(lbl)))
 	}
 
 	seenThreads := map[string]bool{}
@@ -554,6 +560,16 @@ func (p *Provider) threadDelta(threadID string, msgs []*email.Email, roles mailb
 		if roles.Trash != "" && m.MailboxIDs[roles.Trash] && !labelSeen["TRASH"] {
 			labelSeen["TRASH"] = true
 			d.Labels = append(d.Labels, "TRASH")
+		}
+		for mbID, present := range m.MailboxIDs {
+			if !present || roles.SystemIDs[mbID] {
+				continue
+			}
+			sid := string(mbID)
+			if !labelSeen[sid] {
+				labelSeen[sid] = true
+				d.Labels = append(d.Labels, sid)
+			}
 		}
 
 		md := p.messageDelta(m, roles)
