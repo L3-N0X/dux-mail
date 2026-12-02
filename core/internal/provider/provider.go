@@ -164,9 +164,13 @@ type ReplyDraft struct {
 	// InReplyToMessageID is the provider-native ID of the message being
 	// answered (normally the newest in the thread).
 	InReplyToMessageID string `json:"inReplyToMessageId,omitempty"`
-	Body               string `json:"body"`
-	HTMLBody           string `json:"htmlBody,omitempty"`
-	Format             string `json:"format,omitempty"`
+	// From optionally overrides the sending address/alias (e.g. JMAP identity).
+	From string `json:"from,omitempty"`
+	// IdentityID optionally selects a specific provider sending identity.
+	IdentityID string `json:"identityId,omitempty"`
+	Body       string `json:"body"`
+	HTMLBody   string `json:"htmlBody,omitempty"`
+	Format     string `json:"format,omitempty"`
 	// ReplyAll includes the original To/Cc recipients besides the sender.
 	ReplyAll    bool             `json:"replyAll,omitempty"`
 	Attachments []AttachmentFile `json:"attachments,omitempty"`
@@ -174,6 +178,10 @@ type ReplyDraft struct {
 
 // ComposeDraft is a new outgoing message: recipients, subject, body, optional HTML/format, and attachments.
 type ComposeDraft struct {
+	// From optionally overrides the sending address/alias (e.g. JMAP identity).
+	From string `json:"from,omitempty"`
+	// IdentityID optionally selects a specific provider sending identity.
+	IdentityID  string           `json:"identityId,omitempty"`
 	To          []string         `json:"to"`
 	Cc          []string         `json:"cc,omitempty"`
 	Bcc         []string         `json:"bcc,omitempty"`
@@ -182,6 +190,23 @@ type ComposeDraft struct {
 	HTMLBody    string           `json:"htmlBody,omitempty"`
 	Format      string           `json:"format,omitempty"`
 	Attachments []AttachmentFile `json:"attachments,omitempty"`
+}
+
+// Identity describes a sending identity/alias advertised by a provider
+// (such as JMAP Identity/get), along with optional server-stored signatures.
+type Identity struct {
+	ID            string `json:"id"`
+	Name          string `json:"name,omitempty"`
+	Email         string `json:"email"`
+	TextSignature string `json:"textSignature,omitempty"`
+	HTMLSignature string `json:"htmlSignature,omitempty"`
+	IsDefault     bool   `json:"isDefault,omitempty"`
+}
+
+// IdentityLister is an optional interface implemented by providers that expose
+// multiple sending identities/aliases and server signatures.
+type IdentityLister interface {
+	ListIdentities(ctx context.Context) ([]Identity, error)
 }
 
 // DraftItem represents a draft stored locally or on a remote provider.

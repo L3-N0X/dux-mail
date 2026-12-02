@@ -3040,6 +3040,40 @@ FloatingWindow {
                         property var attachments: []
                         property string draftId: ""
                         property string error: ""
+                        property var identities: []
+                        property string selectedIdentityId: ""
+                        property string selectedFrom: ""
+
+                        function loadReplyIdentities() {
+                            identities = [];
+                            selectedIdentityId = "";
+                            selectedFrom = "";
+                            const t = DankMailService.currentThread;
+                            if (!t || !t.accountId)
+                                return;
+                            const acctId = t.accountId;
+                            DankMailService.loadIdentities(acctId, list => {
+                                if (!DankMailService.currentThread || DankMailService.currentThread.accountId !== acctId)
+                                    return;
+                                replyArea.identities = list || [];
+                                for (let i = 0; i < replyArea.identities.length; i++) {
+                                    if (replyArea.identities[i].isDefault) {
+                                        replyArea.selectedIdentityId = replyArea.identities[i].id || "";
+                                        replyArea.selectedFrom = replyArea.identities[i].email || "";
+                                        return;
+                                    }
+                                }
+                                if (replyArea.identities.length > 0) {
+                                    replyArea.selectedIdentityId = replyArea.identities[0].id || "";
+                                    replyArea.selectedFrom = replyArea.identities[0].email || "";
+                                }
+                            });
+                        }
+
+                        onVisibleChanged: {
+                            if (visible)
+                                loadReplyIdentities();
+                        }
 
                         function reset() {
                             visible = false;
@@ -3051,6 +3085,9 @@ FloatingWindow {
                             attachments = [];
                             draftId = "";
                             error = "";
+                            identities = [];
+                            selectedIdentityId = "";
+                            selectedFrom = "";
                             replyInput.text = "";
                         }
 
@@ -3196,7 +3233,9 @@ FloatingWindow {
                             }, {
                                 "attachments": attachments,
                                 "draftId": draftId,
-                                "format": replyArea.formatMode === "plain" ? "plain" : "auto"
+                                "format": replyArea.formatMode === "plain" ? "plain" : "auto",
+                                "from": replyArea.selectedFrom,
+                                "identityId": replyArea.selectedIdentityId
                             });
                         }
 
@@ -3212,6 +3251,43 @@ FloatingWindow {
                             anchors.top: parent.top
                             anchors.margins: Theme.spacingM
                             spacing: Theme.spacingS
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacingXS
+                                visible: replyArea.identities.length > 1
+
+                                Repeater {
+                                    model: replyArea.identities
+
+                                    delegate: StyledRect {
+                                        id: replyIdentChip
+                                        required property var modelData
+                                        readonly property bool active: replyArea.selectedIdentityId === (modelData.id || "") && replyArea.selectedFrom === (modelData.email || "")
+
+                                        width: replyIdentLabel.implicitWidth + Theme.spacingM * 2
+                                        height: 24
+                                        radius: 12
+                                        color: active ? Theme.secondaryContainer : Theme.surfaceContainer
+
+                                        StyledText {
+                                            id: replyIdentLabel
+                                            anchors.centerIn: parent
+                                            text: replyIdentChip.modelData.email
+                                            font.pixelSize: Theme.fontSizeSmall
+                                            color: replyIdentChip.active ? Theme.onSecondaryContainer : Theme.surfaceTextMedium
+                                        }
+
+                                        StateLayer {
+                                            stateColor: Theme.primary
+                                            onClicked: {
+                                                replyArea.selectedIdentityId = replyIdentChip.modelData.id || "";
+                                                replyArea.selectedFrom = replyIdentChip.modelData.email || "";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
 
                             RowLayout {
                                 Layout.fillWidth: true

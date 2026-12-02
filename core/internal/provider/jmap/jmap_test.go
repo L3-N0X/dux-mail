@@ -43,6 +43,8 @@ type fakeJMAPServer struct {
 	maxMailboxesPerEmail int
 	searchSnippets       map[string]map[string]string // emailID -> {subject, preview}
 	disableSearchSnippet bool
+	identities           []map[string]any
+	lastSubmittedIdentID string
 }
 
 func newFakeJMAPServer(t *testing.T) *fakeJMAPServer {
@@ -565,13 +567,17 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 				"notDestroyed": notDestroyed,
 			}
 		case "Identity/get":
+			idList := f.identities
+			if len(idList) == 0 {
+				idList = []map[string]any{
+					{"id": "ident-1", "name": "Alice", "email": "alice@example.com"},
+				}
+			}
 			respName = "Identity/get"
 			respArgs = map[string]any{
 				"accountId": "acct1",
 				"state":     "id1",
-				"list": []map[string]any{
-					{"id": "ident-1", "name": "Alice", "email": "alice@example.com"},
-				},
+				"list":      idList,
 			}
 		case "Email/import":
 			emailsArg, _ := args["emails"].(map[string]any)
@@ -612,6 +618,11 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case "EmailSubmission/set":
+			if createArg, ok := args["create"].(map[string]any); ok {
+				if sub, ok := createArg["sub"].(map[string]any); ok {
+					f.lastSubmittedIdentID, _ = sub["identityId"].(string)
+				}
+			}
 			respName = "EmailSubmission/set"
 			respArgs = map[string]any{
 				"accountId": "acct1",

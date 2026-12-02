@@ -38,6 +38,7 @@ var (
 	_ provider.DraftManager      = (*Provider)(nil)
 	_ provider.LabelManager      = (*Provider)(nil)
 	_ provider.LabelPager        = (*Provider)(nil)
+	_ provider.IdentityLister    = (*Provider)(nil)
 	_ provider.AttachmentFetcher = (*Provider)(nil)
 	_ provider.RemoteSearcher    = (*Provider)(nil)
 	_ provider.ArchivedPager     = (*Provider)(nil)
@@ -83,9 +84,9 @@ type Provider struct {
 	initialMailboxLimit int
 	syncBatchRequests   int // <=0 uses defaultSyncBatchRequests (for tests)
 
-	mbMu    gosync.Mutex
-	roles   *mailboxRoles
-	identID gojmap.ID
+	mbMu       gosync.Mutex
+	roles      *mailboxRoles
+	identities []*identity.Identity
 
 	stateMu         gosync.Mutex
 	lastEmailState  string
@@ -698,67 +699,10 @@ func (p *Provider) Unspam(ctx context.Context, threadIDs []string) error {
 	return classify(p.applyEmailPatches(ctx, updates))
 }
 
-// resolveIdentityID finds the JMAP Identity ID matching this account's email.
-func (p *Provider) resolveIdentityID(ctx context.Context) (gojmap.ID, error) {
-	p.mbMu.Lock()
-	if p.identID != "" {
-		id := p.identID
-		p.mbMu.Unlock()
-		return id, nil
-	}
-	p.mbMu.Unlock()
-
-	acctID, err := p.client.AccountID(ctx)
-	if err != nil {
-		return "", err
-	}
-	req := &gojmap.Request{}
-	callID := req.Invoke(&identity.Get{Account: acctID})
-	resp, err := p.client.Do(ctx, req)
-	if err != nil {
-		return "", err
-	}
-	inv, err := findInvocation(resp, callID, "Identity/get")
-	if err != nil {
-		return "", err
-	}
-	getResp, ok := inv.Args.(*identity.GetResponse)
-	if !ok {
-		return "", fmt.Errorf("jmap: unexpected Identity/get response type %T", inv.Args)
-	}
-	if len(getResp.List) == 0 {
-		return "", errors.New("jmap: no sending identity configured on server")
-	}
-
-	var matched gojmap.ID
-	emailLower := strings.ToLower(strings.TrimSpace(p.email))
-	domain := ""
-	if at := strings.LastIndex(emailLower, "@"); at >= 0 {
-		domain = emailLower[at:]
-	}
-	for _, id := range getResp.List {
-		if strings.EqualFold(id.Email, emailLower) {
-			matched = id.ID
-			break
-		}
-		if matched == "" && domain != "" && strings.EqualFold(id.Email, "*"+domain) {
-			matched = id.ID
-		}
-	}
-	if matched == "" {
-		matched = getResp.List[0].ID
-	}
-
-	p.mbMu.Lock()
-	p.identID = matched
-	p.mbMu.Unlock()
-	return matched, nil
-}
-
 // submitRawMIME uploads raw RFC 5322 bytes as a blob, imports the email, and
 // submits it via EmailSubmission/set (atomically moving from Drafts to Sent
 // on success per RFC 8621 Section 7.5).
-func (p *Provider) submitRawMIME(ctx context.Context, raw []byte) error {
+func (p *Provider) submitRawMIME(ctx context.Context, raw []byte, identID gojmap.ID) error {
 	canSubmit, err := p.client.HasSubmission(ctx)
 	if err != nil {
 		return classify(err)
@@ -770,9 +714,11 @@ func (p *Provider) submitRawMIME(ctx context.Context, raw []byte) error {
 	if err != nil {
 		return classify(err)
 	}
-	identID, err := p.resolveIdentityID(ctx)
-	if err != nil {
-		return classify(err)
+	if identID == "" {
+		identID, _, err = p.resolveSendingIdentity(ctx, "", "")
+		if err != nil {
+			return classify(err)
+		}
 	}
 	acctID, err := p.client.AccountID(ctx)
 	if err != nil {
@@ -889,20 +835,28 @@ func (p *Provider) SendReply(ctx context.Context, threadID string, r provider.Re
 		return errdefs.Wrap(errdefs.KindPermanent, fmt.Errorf("jmap: original message %s not found", r.InReplyToMessageID))
 	}
 	orig := p.messageDelta(getResp.List[0], roles)
-	raw, err := mailmime.BuildReply(orig, p.email, r)
+	identID, fromAddr, err := p.resolveSendingIdentity(ctx, r.IdentityID, r.From)
+	if err != nil {
+		return classify(err)
+	}
+	raw, err := mailmime.BuildReply(orig, fromAddr, r)
 	if err != nil {
 		return errdefs.Wrap(errdefs.KindPermanent, err)
 	}
-	return p.submitRawMIME(ctx, raw)
+	return p.submitRawMIME(ctx, raw, identID)
 }
 
 // Compose builds a new RFC 5322 message via mailmime and submits it over JMAP.
 func (p *Provider) Compose(ctx context.Context, m provider.ComposeDraft) error {
-	raw, err := mailmime.BuildCompose(p.email, m)
+	identID, fromAddr, err := p.resolveSendingIdentity(ctx, m.IdentityID, m.From)
+	if err != nil {
+		return classify(err)
+	}
+	raw, err := mailmime.BuildCompose(fromAddr, m)
 	if err != nil {
 		return errdefs.Wrap(errdefs.KindPermanent, err)
 	}
-	return p.submitRawMIME(ctx, raw)
+	return p.submitRawMIME(ctx, raw, identID)
 }
 
 // FetchAttachment downloads an attachment blob by blobId (stored as

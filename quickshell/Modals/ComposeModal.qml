@@ -25,6 +25,11 @@ FloatingWindow {
     property string providerThreadId: ""
     property string inReplyTo: ""
     property string accountId: ""
+    property var identities: []
+    property string selectedIdentityId: ""
+    property string selectedFrom: ""
+    property string activeTextSignature: ""
+    property string activeHtmlSignature: ""
     property var recipients: []
     property var ccRecipients: []
     property var bccRecipients: []
@@ -39,6 +44,55 @@ FloatingWindow {
     property bool savingDraft: false
     property string error: ""
     property string statusNotice: ""
+
+    function selectIdentity(ident) {
+        if (!ident) {
+            selectedIdentityId = "";
+            selectedFrom = "";
+            activeTextSignature = "";
+            activeHtmlSignature = "";
+            return;
+        }
+        selectedIdentityId = ident.id || "";
+        selectedFrom = ident.email || "";
+        activeTextSignature = ident.textSignature || "";
+        activeHtmlSignature = ident.htmlSignature || "";
+    }
+
+    function refreshIdentities() {
+        identities = [];
+        selectIdentity(null);
+        const target = accountId;
+        if (!target || target === "")
+            return;
+        DankMailService.loadIdentities(target, list => {
+            if (modal.accountId !== target)
+                return;
+            modal.identities = list || [];
+            let chosen = null;
+            for (let i = 0; i < modal.identities.length; i++) {
+                if (modal.identities[i].isDefault) {
+                    chosen = modal.identities[i];
+                    break;
+                }
+            }
+            if (!chosen && modal.identities.length > 0)
+                chosen = modal.identities[0];
+            modal.selectIdentity(chosen);
+        });
+    }
+
+    function insertSignature() {
+        const sig = (formatMode === "html" && activeHtmlSignature !== "") ? activeHtmlSignature : activeTextSignature;
+        if (!sig || sig === "")
+            return;
+        const sep = bodyInput.text.trim() === "" ? "" : (formatMode === "html" ? "<br><br>" : "\n\n");
+        bodyInput.text = bodyInput.text + sep + sig;
+        bodyInput.cursorPosition = bodyInput.text.length;
+        bodyInput.forceActiveFocus();
+    }
+
+    onAccountIdChanged: refreshIdentities()
 
     function resetFields() {
         draftId = "";
@@ -428,7 +482,9 @@ FloatingWindow {
             "attachments": attachments,
             "draftId": draftId,
             "htmlBody": isHtml ? bodyInput.text : "",
-            "format": formatMode === "plain" ? "plain" : (isHtml ? "html" : "auto")
+            "format": formatMode === "plain" ? "plain" : (isHtml ? "html" : "auto"),
+            "from": selectedFrom,
+            "identityId": selectedIdentityId
         });
     }
 
@@ -539,6 +595,45 @@ FloatingWindow {
                     StateLayer {
                         stateColor: Theme.primary
                         onClicked: modal.accountId = acctChip.modelData.id
+                    }
+                }
+            }
+        }
+
+        // Sending identity / alias selector when the account exposes multiple identities.
+        Flow {
+            Layout.fillWidth: true
+            spacing: Theme.spacingS
+            visible: modal.identities.length > 1
+
+            Repeater {
+                model: modal.identities
+
+                delegate: StyledRect {
+                    id: identChip
+                    required property var modelData
+                    readonly property bool active: modal.selectedIdentityId === (modelData.id || "") && modal.selectedFrom === (modelData.email || "")
+
+                    width: identRow.implicitWidth + Theme.spacingM * 2
+                    height: 26
+                    radius: 13
+                    color: active ? Theme.secondaryContainer : Theme.surfaceContainer
+
+                    RowLayout {
+                        id: identRow
+                        anchors.centerIn: parent
+                        spacing: Theme.spacingXS
+
+                        StyledText {
+                            text: identChip.modelData.name ? (identChip.modelData.name + " <" + identChip.modelData.email + ">") : identChip.modelData.email
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: identChip.active ? Theme.onSecondaryContainer : Theme.surfaceTextMedium
+                        }
+                    }
+
+                    StateLayer {
+                        stateColor: Theme.primary
+                        onClicked: modal.selectIdentity(identChip.modelData)
                     }
                 }
             }
@@ -830,6 +925,16 @@ FloatingWindow {
         RowLayout {
             Layout.fillWidth: true
             spacing: 2
+
+            DankActionButton {
+                visible: modal.activeTextSignature !== "" || modal.activeHtmlSignature !== ""
+                buttonSize: 28
+                iconSize: 17
+                iconName: "draw"
+                onEntered: composeTooltip.show(this, I18n.tr("Insert server signature", "compose"), "top")
+                onExited: composeTooltip.hide(this)
+                onClicked: modal.insertSignature()
+            }
 
             DankActionButton {
                 visible: modal.formatMode !== "plain"

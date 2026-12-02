@@ -103,6 +103,24 @@ Singleton {
 
     readonly property var accountPalette: ["#7287fd", "#f38ba8", "#a6e3a1", "#fab387", "#cba6f7", "#94e2d5", "#f9e2af", "#89dceb"]
 
+    property var accountIdentities: ({})
+
+    function loadIdentities(accountId, callback) {
+        if (!accountId || accountId === "") {
+            if (callback)
+                callback([]);
+            return;
+        }
+        sendRequest("accounts.identities", { "account": accountId }, resp => {
+            const list = (!resp.error && Array.isArray(resp.result)) ? resp.result : [];
+            const next = Object.assign({}, accountIdentities);
+            next[accountId] = list;
+            accountIdentities = next;
+            if (callback)
+                callback(list);
+        });
+    }
+
     function accountColor(accountId) {
         for (let i = 0; i < accounts.length; i++) {
             if (accounts[i].id === accountId)
@@ -1113,6 +1131,10 @@ Singleton {
                 params.htmlBody = extra.htmlBody;
             if (extra.format && extra.format !== "")
                 params.format = extra.format;
+            if (extra.from && extra.from !== "")
+                params.from = extra.from;
+            if (extra.identityId && extra.identityId !== "")
+                params.identityId = extra.identityId;
         }
         sendRequest("ops.compose", params, resp => {
             if (resp.error)
@@ -1141,6 +1163,10 @@ Singleton {
                 params.htmlBody = extra.htmlBody;
             if (extra.format && extra.format !== "")
                 params.format = extra.format;
+            if (extra.from && extra.from !== "")
+                params.from = extra.from;
+            if (extra.identityId && extra.identityId !== "")
+                params.identityId = extra.identityId;
         }
         sendRequest("ops.reply", params, resp => {
             if (resp.error)
