@@ -46,7 +46,8 @@ FloatingWindow {
         threadId = 0;
         providerThreadId = "";
         inReplyTo = "";
-        accountId = DankMailService.accounts.length > 0 ? DankMailService.accounts[0].id : "";
+        const sendable = DankMailService.composeAccounts();
+        accountId = sendable.length > 0 ? sendable[0].id : (DankMailService.accounts.length > 0 ? DankMailService.accounts[0].id : "");
         recipients = [];
         ccRecipients = [];
         bccRecipients = [];
@@ -501,10 +502,10 @@ FloatingWindow {
         Flow {
             Layout.fillWidth: true
             spacing: Theme.spacingS
-            visible: DankMailService.accounts.length > 1
+            visible: DankMailService.composeAccounts().length > 1
 
             Repeater {
-                model: DankMailService.accounts
+                model: DankMailService.composeAccounts()
 
                 delegate: StyledRect {
                     id: acctChip

@@ -30,6 +30,7 @@ type Client struct {
 	mu        gosync.Mutex
 	session   *gojmap.Session
 	accountID gojmap.ID
+	onSession func(sess *gojmap.Session, acctID gojmap.ID)
 }
 
 // NewClient creates a JMAP client using the given config and secret.
@@ -114,7 +115,11 @@ func (c *Client) refreshSession(ctx context.Context) (*gojmap.Session, gojmap.ID
 	c.mu.Lock()
 	c.session = sess
 	c.accountID = acctID
+	cb := c.onSession
 	c.mu.Unlock()
+	if cb != nil {
+		cb(sess, acctID)
+	}
 	return sess, acctID, nil
 }
 
@@ -124,14 +129,43 @@ func (c *Client) AccountID(ctx context.Context) (gojmap.ID, error) {
 	return acctID, err
 }
 
-// HasSubmission reports whether the JMAP server advertises urn:ietf:params:jmap:submission.
+// HasSubmission reports whether the JMAP server and resolved account advertise
+// urn:ietf:params:jmap:submission (and the account is not read-only).
 func (c *Client) HasSubmission(ctx context.Context) (bool, error) {
-	sess, _, err := c.ensureSession(ctx)
+	sess, acctID, err := c.ensureSession(ctx)
 	if err != nil {
 		return false, err
 	}
-	_, ok := sess.RawCapabilities[emailsubmission.URI]
-	return ok, nil
+	return sessionHasSubmission(sess, acctID), nil
+}
+
+func sessionHasSubmission(sess *gojmap.Session, acctID gojmap.ID) bool {
+	if sess == nil {
+		return false
+	}
+	if _, ok := sess.RawCapabilities[emailsubmission.URI]; !ok {
+		return false
+	}
+	if acct, ok := sess.Accounts[acctID]; ok {
+		if acct.IsReadOnly {
+			return false
+		}
+		if len(acct.RawCapabilities) > 0 {
+			_, ok = acct.RawCapabilities[emailsubmission.URI]
+			return ok
+		}
+	}
+	return true
+}
+
+func sessionIsReadOnly(sess *gojmap.Session, acctID gojmap.ID) bool {
+	if sess == nil {
+		return false
+	}
+	if acct, ok := sess.Accounts[acctID]; ok {
+		return acct.IsReadOnly
+	}
+	return false
 }
 
 // MailCapability returns the decoded urn:ietf:params:jmap:mail account

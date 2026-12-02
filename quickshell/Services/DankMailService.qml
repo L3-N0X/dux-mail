@@ -111,6 +111,32 @@ Singleton {
         return accountPalette[0];
     }
 
+    function accountHasCapability(accountId, cap) {
+        for (let i = 0; i < accounts.length; i++) {
+            if (accounts[i].id === accountId) {
+                const caps = accounts[i].capabilities;
+                if (!Array.isArray(caps))
+                    return true;
+                return caps.indexOf(cap) !== -1;
+            }
+        }
+        return false;
+    }
+
+    function composeAccounts() {
+        const out = [];
+        for (let i = 0; i < accounts.length; i++) {
+            const caps = accounts[i].capabilities;
+            if (!Array.isArray(caps) || caps.indexOf("compose") !== -1)
+                out.push(accounts[i]);
+        }
+        return out;
+    }
+
+    function anyAccountCanCompose() {
+        return composeAccounts().length > 0;
+    }
+
     function accountEmail(accountId) {
         for (const a of accounts) {
             if (a.id === accountId)

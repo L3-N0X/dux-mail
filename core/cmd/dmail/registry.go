@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	gosync "sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -188,7 +189,16 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 				}
 			}
 		}
-		return jmap.New(a.ID.String(), a.Email, opts)
+		p, err := jmap.New(a.ID.String(), a.Email, opts)
+		if err != nil {
+			return nil, err
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if perr := p.ProbeCapabilities(probeCtx); perr != nil {
+			slog.Debug("jmap capability probe deferred", "account", a.Email, "err", perr)
+		}
+		cancel()
+		return p, nil
 	default:
 		return nil, fmt.Errorf("unknown account type %q", a.Type)
 	}

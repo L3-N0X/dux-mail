@@ -91,6 +91,9 @@ type Provider struct {
 	lastEmailState  string
 	lastThreadState string
 
+	capsMu gosync.RWMutex
+	caps   provider.Capability
+
 	// Optional push tuning overrides (zero uses sensible RFC 8620 defaults).
 	pushPingSeconds int
 	pushIdleTimeout int64 // nanoseconds; <=0 uses 3*pingSeconds
@@ -114,7 +117,7 @@ func New(accountID, emailAddr string, opts Options) (*Provider, error) {
 	if mailboxLimit <= 0 {
 		mailboxLimit = defaultInitialMailboxLimit
 	}
-	return &Provider{
+	p := &Provider{
 		accountID:           accountID,
 		email:               emailAddr,
 		cfg:                 opts.Config,
@@ -122,22 +125,59 @@ func New(accountID, emailAddr string, opts Options) (*Provider, error) {
 		bodyCap:             bodyCap,
 		monitoredLabels:     append([]string(nil), opts.MonitoredLabels...),
 		initialMailboxLimit: mailboxLimit,
-	}, nil
+		caps:                computeCapabilities(opts.Config.ReadOnly, !opts.Config.NoSubmission, true),
+	}
+	cli.onSession = p.updateCapabilitiesFromSession
+	return p, nil
+}
+
+func computeCapabilities(readOnly, hasSubmission, hasPush bool) provider.Capability {
+	caps := provider.CapHistorySync
+	if hasPush {
+		caps |= provider.CapPush
+	}
+	if readOnly {
+		return caps
+	}
+	caps |= provider.CapModifyFlags |
+		provider.CapArchive |
+		provider.CapTrash |
+		provider.CapSpam |
+		provider.CapUnspam |
+		provider.CapLabels
+	if hasSubmission {
+		caps |= provider.CapSendReply | provider.CapCompose
+	}
+	return caps
+}
+
+func (p *Provider) updateCapabilitiesFromSession(sess *gojmap.Session, acctID gojmap.ID) {
+	if sess == nil {
+		return
+	}
+	readOnly := sessionIsReadOnly(sess, acctID)
+	hasSub := sessionHasSubmission(sess, acctID)
+	_, hasWS := sess.RawCapabilities["urn:ietf:params:jmap:websocket"]
+	hasPush := strings.TrimSpace(sess.EventSourceURL) != "" || hasWS
+	caps := computeCapabilities(readOnly, hasSub, hasPush)
+	p.capsMu.Lock()
+	p.caps = caps
+	p.capsMu.Unlock()
+}
+
+// ProbeCapabilities fetches the JMAP session once to populate dynamic
+// capabilities (isReadOnly, urn:ietf:params:jmap:submission, push support).
+func (p *Provider) ProbeCapabilities(ctx context.Context) error {
+	_, _, err := p.client.ensureSession(ctx)
+	return classify(err)
 }
 
 func (p *Provider) ID() string { return p.accountID }
 
 func (p *Provider) Capabilities() provider.Capability {
-	return provider.CapModifyFlags |
-		provider.CapArchive |
-		provider.CapTrash |
-		provider.CapSpam |
-		provider.CapUnspam |
-		provider.CapPush |
-		provider.CapHistorySync |
-		provider.CapSendReply |
-		provider.CapCompose |
-		provider.CapLabels
+	p.capsMu.RLock()
+	defer p.capsMu.RUnlock()
+	return p.caps
 }
 
 // WebLink returns the optional user-configured webmail URL (mailbox-level;

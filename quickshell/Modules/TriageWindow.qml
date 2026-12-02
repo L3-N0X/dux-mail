@@ -741,6 +741,7 @@ FloatingWindow {
 
                 DankActionButton {
                     iconName: "edit_square"
+                    visible: DankMailService.accounts.length === 0 || DankMailService.anyAccountCanCompose()
                     onClicked: composeModal.show()
                 }
 
@@ -2766,6 +2767,7 @@ FloatingWindow {
 
                         DankActionButton {
                             iconName: "reply"
+                            visible: DankMailService.currentThread ? DankMailService.accountHasCapability(DankMailService.currentThread.accountId, "reply") : false
                             iconColor: replyArea.visible ? Theme.primary : Theme.surfaceText
                             onClicked: {
                                 forwardArea.reset();
@@ -2777,6 +2779,7 @@ FloatingWindow {
 
                         DankActionButton {
                             iconName: "forward"
+                            visible: DankMailService.currentThread ? DankMailService.accountHasCapability(DankMailService.currentThread.accountId, "compose") : false
                             iconColor: forwardArea.visible ? Theme.primary : Theme.surfaceText
                             onClicked: {
                                 replyArea.reset();

@@ -50,6 +50,10 @@ type JMAPConfig struct {
 	// InitialMailboxLimit bounds how many threads per monitored mailbox are
 	// pulled during an initial full sync (0 uses the provider default of 200).
 	InitialMailboxLimit int `json:"initialMailboxLimit,omitempty"`
+	// ReadOnly caches whether the JMAP account reported isReadOnly=true.
+	ReadOnly bool `json:"readOnly,omitempty"`
+	// NoSubmission caches whether the JMAP server/account lacked urn:ietf:params:jmap:submission.
+	NoSubmission bool `json:"noSubmission,omitempty"`
 }
 
 // JMAPPreset pre-fills the JMAP setup form for well-known servers.
@@ -165,6 +169,12 @@ func (c *JMAPConfig) toMap() map[string]any {
 	if c.InitialMailboxLimit > 0 {
 		m["initialMailboxLimit"] = c.InitialMailboxLimit
 	}
+	if c.ReadOnly {
+		m["readOnly"] = true
+	}
+	if c.NoSubmission {
+		m["noSubmission"] = true
+	}
 	return m
 }
 
@@ -183,6 +193,8 @@ func JMAPConfigFromMap(m map[string]any, email string) (JMAPConfig, error) {
 		case int:
 			cfg.InitialMailboxLimit = v
 		}
+		cfg.ReadOnly, _ = m["readOnly"].(bool)
+		cfg.NoSubmission, _ = m["noSubmission"].(bool)
 	}
 	if err := cfg.normalize(email); err != nil {
 		return JMAPConfig{}, err
@@ -250,6 +262,7 @@ type JMAPSessionInfo struct {
 	AccountID     string
 	APIURL        string
 	HasSubmission bool
+	IsReadOnly    bool
 }
 
 // TestJMAP fetches the JMAP session resource, validates credentials, and
@@ -331,11 +344,19 @@ func TestJMAP(ctx context.Context, cfg JMAPConfig, email, secret string) (JMAPSe
 	}
 
 	_, hasSub := session.RawCapabilities[emailsubmission.URI]
+	isReadOnly := false
+	if acct, ok := session.Accounts[gojmap.ID(accountID)]; ok {
+		isReadOnly = acct.IsReadOnly
+		if hasSub && len(acct.RawCapabilities) > 0 {
+			_, hasSub = acct.RawCapabilities[emailsubmission.URI]
+		}
+	}
 	return JMAPSessionInfo{
 		Username:      session.Username,
 		AccountID:     accountID,
 		APIURL:        session.APIURL,
 		HasSubmission: hasSub,
+		IsReadOnly:    isReadOnly,
 	}, nil
 }
 
@@ -360,6 +381,8 @@ func AddJMAP(ctx context.Context, db *ent.Client, cfg JMAPConfig, email, secret 
 	if cfg.AccountID == "" {
 		cfg.AccountID = info.AccountID
 	}
+	cfg.ReadOnly = info.IsReadOnly
+	cfg.NoSubmission = !info.HasSubmission
 
 	acct, err := db.Account.Query().
 		Where(entaccount.EmailEQ(email), entaccount.TypeEQ(entaccount.TypeJmap)).
