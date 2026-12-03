@@ -35,7 +35,7 @@ var (
 		{Name: "id", Type: field.TypeInt, Increment: true},
 		{Name: "email", Type: field.TypeString},
 		{Name: "name", Type: field.TypeString, Default: ""},
-		{Name: "source", Type: field.TypeEnum, Enums: []string{"mail", "google"}},
+		{Name: "source", Type: field.TypeEnum, Enums: []string{"mail", "google", "jmap"}},
 		{Name: "weight", Type: field.TypeInt, Default: 0},
 		{Name: "last_seen", Type: field.TypeTime},
 		{Name: "account_contacts", Type: field.TypeUUID},

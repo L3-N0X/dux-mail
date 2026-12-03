@@ -877,7 +877,7 @@ FloatingWindow {
                         spacing: Theme.spacingS
 
                         DankIcon {
-                            name: sugRow.modelData.source === "google" ? "person" : "history"
+                            name: (sugRow.modelData.source === "google" || sugRow.modelData.source === "jmap") ? "person" : "history"
                             size: Theme.iconSizeSmall
                             color: Theme.surfaceTextMedium
                         }

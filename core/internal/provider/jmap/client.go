@@ -140,6 +140,33 @@ func (c *Client) AccountID(ctx context.Context) (gojmap.ID, error) {
 	return acctID, err
 }
 
+// ContactsAccountID returns the JMAP accountId advertising
+// urn:ietf:params:jmap:contacts (RFC 9610), or "" if the server does not
+// support JMAP Contacts.
+func (c *Client) ContactsAccountID(ctx context.Context) (gojmap.ID, error) {
+	sess, mailAcctID, err := c.ensureSession(ctx)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := sess.RawCapabilities[jmapmail.ContactsURI]; !ok {
+		return "", nil
+	}
+	if id := sess.PrimaryAccounts[jmapmail.ContactsURI]; id != "" {
+		return id, nil
+	}
+	if acct, ok := sess.Accounts[mailAcctID]; ok {
+		if _, hasCap := acct.RawCapabilities[jmapmail.ContactsURI]; hasCap {
+			return mailAcctID, nil
+		}
+	}
+	for id, acct := range sess.Accounts {
+		if _, hasCap := acct.RawCapabilities[jmapmail.ContactsURI]; hasCap {
+			return id, nil
+		}
+	}
+	return mailAcctID, nil
+}
+
 // HasSubmission reports whether the JMAP server and resolved account advertise
 // urn:ietf:params:jmap:submission (and the account is not read-only).
 func (c *Client) HasSubmission(ctx context.Context) (bool, error) {

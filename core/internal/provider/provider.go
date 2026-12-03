@@ -209,6 +209,18 @@ type IdentityLister interface {
 	ListIdentities(ctx context.Context) ([]Identity, error)
 }
 
+// ContactEntry is one address-book contact returned by a provider.
+type ContactEntry struct {
+	Name  string
+	Email string
+}
+
+// ContactsFetcher is an optional interface implemented by providers that
+// expose a remote address book (such as JMAP Contacts RFC 9610).
+type ContactsFetcher interface {
+	FetchContacts(ctx context.Context) ([]ContactEntry, error)
+}
+
 // DraftItem represents a draft stored locally or on a remote provider.
 type DraftItem struct {
 	ProviderDraftID   string           `json:"providerDraftId,omitempty"`

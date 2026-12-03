@@ -13,7 +13,8 @@ import (
 //	mail   — correspondents inferred from cached message From/To/Cc
 //	         (rebuilt periodically; no extra permissions);
 //	google — People API contacts + "other contacts" (requires the
-//	         contacts scopes and a re-consent; refreshed daily).
+//	         contacts scopes and a re-consent; refreshed daily);
+//	jmap   — JMAP Contacts (RFC 9610 ContactCard/get).
 type Contact struct {
 	ent.Schema
 }
@@ -22,7 +23,7 @@ func (Contact) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("email"),
 		field.String("name").Default(""),
-		field.Enum("source").Values("mail", "google"),
+		field.Enum("source").Values("mail", "google", "jmap"),
 		// weight ranks suggestions (mail: occurrence count).
 		field.Int("weight").Default(0),
 		field.Time("last_seen").Default(utcNow),

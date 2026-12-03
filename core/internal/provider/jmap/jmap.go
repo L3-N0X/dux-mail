@@ -39,6 +39,7 @@ var (
 	_ provider.LabelManager      = (*Provider)(nil)
 	_ provider.LabelPager        = (*Provider)(nil)
 	_ provider.IdentityLister    = (*Provider)(nil)
+	_ provider.ContactsFetcher   = (*Provider)(nil)
 	_ provider.AttachmentFetcher = (*Provider)(nil)
 	_ provider.RemoteSearcher    = (*Provider)(nil)
 	_ provider.ArchivedPager     = (*Provider)(nil)
