@@ -21,22 +21,22 @@ import (
 // session discovery (/.well-known/jmap -> 307 /jmap/session), mailboxes,
 // threads, emails, changes, mutations, blob upload/download, and submissions.
 type fakeJMAPServer struct {
-	mu              gosync.Mutex
-	srv             *httptest.Server
-	wantAuth        string
-	emailState      string
-	threadState     string
-	expiredStates   map[string]bool
-	mailboxes       []map[string]any
-	threads         map[string][]string
-	emails          map[string]map[string]any
-	blobs           map[string][]byte
-	createdEmails   []string
-	updatedEmails   []string
-	destroyedEmails []string
-	createdThreads  []string
-	updatedThreads  []string
-	destroyedThrds  []string
+	mu                   gosync.Mutex
+	srv                  *httptest.Server
+	wantAuth             string
+	emailState           string
+	threadState          string
+	expiredStates        map[string]bool
+	mailboxes            []map[string]any
+	threads              map[string][]string
+	emails               map[string]map[string]any
+	blobs                map[string][]byte
+	createdEmails        []string
+	updatedEmails        []string
+	destroyedEmails      []string
+	createdThreads       []string
+	updatedThreads       []string
+	destroyedThrds       []string
 	lastPatches          map[string]map[string]any
 	submittedMIME        [][]byte
 	failNextStatus       int
@@ -45,6 +45,8 @@ type fakeJMAPServer struct {
 	disableSearchSnippet bool
 	identities           []map[string]any
 	lastSubmittedIdentID string
+	failImport           bool
+	strictMailboxFilter  bool // reject Email/query on unknown inMailbox like strict servers
 }
 
 func newFakeJMAPServer(t *testing.T) *fakeJMAPServer {
@@ -263,7 +265,7 @@ func (f *fakeJMAPServer) handle(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Using       []string          `json:"using"`
+		Using       []string            `json:"using"`
 		MethodCalls [][]json.RawMessage `json:"methodCalls"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -339,6 +341,20 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 		case "Email/query":
 			filter, _ := args["filter"].(map[string]any)
 			collapse, _ := args["collapseThreads"].(bool)
+			if mb, _ := filter["inMailbox"].(string); f.strictMailboxFilter && mb != "" {
+				known := false
+				for _, m := range f.mailboxes {
+					if m["id"] == mb {
+						known = true
+						break
+					}
+				}
+				if !known {
+					respName = "error"
+					respArgs = map[string]any{"type": "invalidArguments", "description": "unknown mailbox " + mb}
+					break
+				}
+			}
 			seenThreads := map[string]bool{}
 			var ids []string
 			for id, em := range f.emails {
@@ -582,6 +598,15 @@ func (f *fakeJMAPServer) handleAPI(w http.ResponseWriter, r *http.Request) {
 		case "Email/import":
 			emailsArg, _ := args["emails"].(map[string]any)
 			created := map[string]any{}
+			if f.failImport {
+				notCreated := map[string]any{}
+				for k := range emailsArg {
+					notCreated[k] = map[string]any{"type": "overQuota", "description": "quota exceeded"}
+				}
+				respName = "Email/import"
+				respArgs = map[string]any{"accountId": "acct1", "notCreated": notCreated}
+				break
+			}
 			for k, v := range emailsArg {
 				item, _ := v.(map[string]any)
 				blobID, _ := item["blobId"].(string)

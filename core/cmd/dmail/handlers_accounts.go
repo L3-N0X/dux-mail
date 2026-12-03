@@ -238,6 +238,15 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 
 		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
+		if pending.kind == "jmap" {
+			// The code exchange hits the server's token endpoint, which
+			// may only be trusted through the account's custom CA.
+			jctx, jerr := accounts.WithJMAPOAuthHTTPClient(waitCtx, pending.jmapCfg)
+			if jerr != nil {
+				return nil, jerr
+			}
+			waitCtx = jctx
+		}
 		tok, err := pending.flow.Wait(waitCtx)
 		if err != nil {
 			return nil, err
@@ -317,7 +326,7 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 				"authUrl": flow.AuthURL(),
 			}, nil
 		default:
-			return nil, fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to change an IMAP or JMAP password/token")
+			return nil, fmt.Errorf("re-authentication applies to OAuth accounts only; re-add an IMAP account to change its password")
 		}
 		flow, err := broker.StartFlow()
 		if err != nil {
@@ -384,9 +393,14 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		if err != nil {
 			return nil, err
 		}
+		caCertPath, _ := p["caCertPath"].(string)
+		oauthHC, err := accounts.JMAPOAuthHTTPClient(accounts.JMAPConfig{SessionURL: norm, CACertPath: strings.TrimSpace(caCertPath)})
+		if err != nil {
+			return nil, err
+		}
 		discCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		meta, err := oauth.DiscoverJMAPOAuth(discCtx, norm, nil)
+		meta, err := oauth.DiscoverJMAPOAuth(discCtx, norm, oauthHC)
 		if err != nil {
 			return nil, err
 		}
@@ -420,12 +434,20 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		tokenURL, _ := p["tokenUrl"].(string)
 		issuer, _ := p["issuer"].(string)
 		scopes := stringList(p["scopes"])
+		caCertPath, _ := p["caCertPath"].(string)
+		caCertPath = strings.TrimSpace(caCertPath)
+		// Validates the CA file up front so a typo fails here, not after
+		// the browser consent.
+		oauthHC, err := accounts.JMAPOAuthHTTPClient(accounts.JMAPConfig{SessionURL: norm, CACertPath: caCertPath})
+		if err != nil {
+			return nil, err
+		}
 
 		var meta oauth.JMAPOAuthMetadata
 		if strings.TrimSpace(authURL) == "" || strings.TrimSpace(tokenURL) == "" {
 			discCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			meta, err = oauth.DiscoverJMAPOAuth(discCtx, norm, nil)
+			meta, err = oauth.DiscoverJMAPOAuth(discCtx, norm, oauthHC)
 			if err != nil {
 				return nil, err
 			}
@@ -450,6 +472,7 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 			AuthMethod:    accounts.JMAPAuthOAuth,
 			AccountID:     strings.TrimSpace(acctIDParam),
 			WebmailURL:    strings.TrimSpace(webmailParam),
+			CACertPath:    caCertPath,
 			OAuthIssuer:   strings.TrimSpace(issuer),
 			OAuthAuthURL:  ep.Endpoint.AuthURL,
 			OAuthTokenURL: ep.Endpoint.TokenURL,

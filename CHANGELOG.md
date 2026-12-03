@@ -2,6 +2,26 @@
 
 All notable changes to **Dux Mail** (`dux-mail`, formerly **DankMail** — `dmail` daemon, `dmail mcp` server, Quickshell UI, and the **Dux Mail** `dankmailUnread` Dux Shell companion) are documented in this file.
 
+## [Unreleased]
+
+### Added — JMAP Accounts (Stalwart, Fastmail, self-hosted)
+- **Native JMAP provider** (RFC 8620/8621) with `/.well-known/jmap` discovery, Basic, bearer-token and OAuth 2.0 / OIDC (PKCE, server metadata discovery) login, Stalwart and Fastmail presets, in-app **Add account → JMAP** and `dmail account add jmap`. See [docs/jmap-setup.md](docs/jmap-setup.md).
+- **Sync & push:** resumable, checkpointed first sync with a configurable per-mailbox limit, incremental `Email/changes`/`Thread/changes`, and push over EventSource with RFC 8887 WebSocket fallback (or forced with `pushTransport`).
+- **Mail features:** custom mailboxes as labels (hierarchy, create/rename/delete without deleting mail), two-way remote drafts, multiple sending identities with aliases (`*@domain` wildcards) and server signatures, server-side search with `SearchSnippet/get` excerpts, and RFC 9610 JMAP Contacts in recipient autocomplete.
+- **Capabilities:** read-only accounts and servers without `urn:ietf:params:jmap:submission` hide compose and reply. Gmail, Microsoft and IMAP keep them.
+- **Self-hosted TLS:** a custom CA certificate (PEM) is trusted for the JMAP API, push and, for OAuth accounts, discovery, the login code exchange and token refresh. Mailbox-role overrides cover servers that don't set roles.
+- **In-place changes:** update a password or token (Settings → Accounts → key icon, or `dmail account jmap-credentials`), and change push transport, sync limit, custom CA, webmail link and mailbox overrides (Settings → Accounts → tune icon, or `dmail account jmap-config`, which also adds `--inbox-mailbox`).
+
+### Fixed — JMAP Robustness (pre-release review)
+- A failed draft save (for example over quota) no longer deletes the server copy of the previous draft. The old draft is now destroyed in a separate request, only after the new one was imported.
+- Changing a JMAP password/token or re-authorizing OAuth no longer drops the account's monitored labels (or any other non-JMAP setting in the account config).
+- A WebSocket-only server with revoked credentials now reports a sign-in error instead of retrying push forever. WebSocket dials also stop immediately on shutdown or reload.
+- A custom CA certificate entered for an OAuth JMAP account is now used for discovery and the token exchange.
+- Sending with a From address that matches no server identity is refused instead of going out under the default identity with a mismatched From header.
+- Daemon startup and account changes no longer wait up to 5 seconds per unreachable JMAP server. Capabilities are refreshed in the background, and the UI updates if they changed.
+- Drafts keep the selected sending alias (saved locally and in the server copy).
+- A monitored label deleted on the server during the first sync is skipped instead of stalling the sync.
+
 ## [0.7.2] - 2026-12-01
 
 ### Added — In-App & Plugin Onboarding (`dmail`, Dependencies, Accounts vs. Gmail MCP)

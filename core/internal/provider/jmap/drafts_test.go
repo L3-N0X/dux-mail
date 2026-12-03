@@ -79,7 +79,7 @@ func TestJMAPDraftsLifecycle(t *testing.T) {
 		t.Fatalf("unexpected draft attachments: %+v", d.Attachments)
 	}
 
-	// 2. SaveDraft updates an existing draft atomically (creates new, destroys old)
+	// 2. SaveDraft updates an existing draft (imports new, then destroys old)
 	// and resolves provider email ID E1 into its RFC 822 Message-ID.
 	saved, err := p.SaveDraft(ctx, provider.DraftSave{
 		ProviderDraftID: "E-draft",
@@ -155,5 +155,75 @@ func TestJMAPSaveDraftCreatesDraftsMailboxWhenMissing(t *testing.T) {
 	}
 	if roles.Drafts != "mb-created-drafts" {
 		t.Fatalf("expected auto-created Drafts mailbox, got %q", roles.Drafts)
+	}
+}
+
+// A rejected Email/import must leave the previous server copy of the draft in
+// place: the destroy is only sent after the import has succeeded.
+func TestJMAPSaveDraftFailedImportKeepsOldDraft(t *testing.T) {
+	f := newFakeJMAPServer(t)
+	f.mu.Lock()
+	f.failImport = true
+	f.mu.Unlock()
+
+	p := newTestProvider(t, f)
+	_, err := p.SaveDraft(context.Background(), provider.DraftSave{
+		ProviderDraftID: "E-draft",
+		To:              []string{"bob@example.org"},
+		Subject:         "Too big",
+		Body:            "Hello",
+	})
+	if err == nil {
+		t.Fatal("expected SaveDraft to fail when Email/import is rejected")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.emails["E-draft"]; !ok {
+		t.Fatal("previous draft E-draft was destroyed although the import failed")
+	}
+}
+
+// A draft written from an alias keeps that alias in its From header, and a
+// stale alias falls back to the primary address instead of failing the save.
+func TestJMAPSaveDraftUsesSelectedIdentity(t *testing.T) {
+	f := newFakeJMAPServer(t)
+	f.mu.Lock()
+	f.identities = []map[string]any{
+		{"id": "ident-main", "name": "Alice Main", "email": "alice@example.com"},
+		{"id": "ident-work", "name": "Alice Support", "email": "support@example.com"},
+	}
+	f.mu.Unlock()
+
+	p := newTestProvider(t, f)
+	ctx := context.Background()
+	lastMIME := func() string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return string(f.submittedMIME[len(f.submittedMIME)-1])
+	}
+
+	if _, err := p.SaveDraft(ctx, provider.DraftSave{
+		IdentityID: "ident-work",
+		From:       "support@example.com",
+		To:         []string{"bob@example.org"},
+		Subject:    "From the alias",
+		Body:       "Hello",
+	}); err != nil {
+		t.Fatalf("SaveDraft with alias: %v", err)
+	}
+	if raw := lastMIME(); !strings.Contains(raw, "<support@example.com>") || strings.Contains(raw, "alice@example.com") {
+		t.Fatalf("expected alias From header in draft MIME:\n%s", raw)
+	}
+
+	if _, err := p.SaveDraft(ctx, provider.DraftSave{
+		From:    "gone@example.com",
+		To:      []string{"bob@example.org"},
+		Subject: "Stale alias",
+		Body:    "Hello",
+	}); err != nil {
+		t.Fatalf("SaveDraft with stale alias: %v", err)
+	}
+	if raw := lastMIME(); !strings.Contains(raw, "From: <alice@example.com>") {
+		t.Fatalf("expected primary address for stale alias in draft MIME:\n%s", raw)
 	}
 }

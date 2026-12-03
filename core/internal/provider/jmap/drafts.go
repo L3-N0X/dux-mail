@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	gojmap "git.sr.ht/~rockorager/go-jmap"
+	jmapmail "git.sr.ht/~rockorager/go-jmap/mail"
 	"git.sr.ht/~rockorager/go-jmap/mail/email"
 	"git.sr.ht/~rockorager/go-jmap/mail/mailbox"
 
@@ -107,7 +109,7 @@ func (p *Provider) ListDrafts(ctx context.Context) ([]provider.DraftItem, error)
 		Properties: []string{
 			"id", "blobId", "threadId", "mailboxIds", "keywords",
 			"receivedAt", "sentAt", "inReplyTo",
-			"to", "cc", "bcc", "subject", "preview",
+			"from", "to", "cc", "bcc", "subject", "preview",
 			"textBody", "htmlBody", "bodyValues", "attachments", "hasAttachment",
 		},
 		BodyProperties: []string{
@@ -164,9 +166,12 @@ func (p *Provider) ListDrafts(ctx context.Context) ([]provider.DraftItem, error)
 }
 
 // SaveDraft implements provider.DraftManager. Because JMAP Email objects are
-// immutable, updating an existing draft uploads the new RFC 5322 blob,
-// imports it into Drafts with $draft, and destroys the previous draft ID
-// atomically in the same JMAP request (RFC 8621 Section 4.1).
+// immutable, updating an existing draft uploads the new RFC 5322 blob and
+// imports it into Drafts with $draft. Only once that import has succeeded is
+// the previous draft ID destroyed, in a separate request: method calls inside
+// one JMAP request run sequentially and a failed Email/import does not stop a
+// later Email/set (RFC 8620 Section 3.3), so bundling both would lose the
+// server copy whenever the import is rejected (over quota, invalid message).
 func (p *Provider) SaveDraft(ctx context.Context, d provider.DraftSave) (provider.DraftItem, error) {
 	draftsMailbox, err := p.ensureDraftsMailbox(ctx)
 	if err != nil {
@@ -186,7 +191,7 @@ func (p *Provider) SaveDraft(ctx context.Context, d provider.DraftSave) (provide
 		}
 	}
 
-	raw, err := mailmime.BuildDraft(p.email, draftForMIME)
+	raw, err := mailmime.BuildDraft(p.draftFrom(ctx, d), draftForMIME)
 	if err != nil {
 		return provider.DraftItem{}, errdefs.Wrap(errdefs.KindPermanent, err)
 	}
@@ -206,13 +211,6 @@ func (p *Provider) SaveDraft(ctx context.Context, d provider.DraftSave) (provide
 			},
 		},
 	})
-	var delCall gojmap.CallID
-	if d.ProviderDraftID != "" {
-		delCall = req.Invoke(&email.Set{
-			Account: acctID,
-			Destroy: []gojmap.ID{gojmap.ID(d.ProviderDraftID)},
-		})
-	}
 
 	resp, err := p.client.Do(ctx, req)
 	if err != nil {
@@ -234,15 +232,12 @@ func (p *Provider) SaveDraft(ctx context.Context, d provider.DraftSave) (provide
 		return provider.DraftItem{}, errdefs.Wrap(errdefs.KindPermanent, errors.New("jmap: Email/import returned no created draft"))
 	}
 
-	if delCall != "" {
-		if delInv, derr := findInvocation(resp, delCall, "Email/set"); derr == nil {
-			if setResp, ok := delInv.Args.(*email.SetResponse); ok {
-				for id, se := range setResp.NotDestroyed {
-					if se != nil && se.Type != "notFound" {
-						return provider.DraftItem{}, classify(&setErr{Method: "Email/set", ID: string(id), Err: se})
-					}
-				}
-			}
+	// The new copy exists on the server; now retire the superseded one. A
+	// failure here leaves a duplicate draft rather than losing one, and the
+	// caller still receives the new ID so the next save targets it.
+	if old := gojmap.ID(d.ProviderDraftID); old != "" && old != created.ID {
+		if derr := p.DeleteDraft(ctx, string(old)); derr != nil {
+			slog.Warn("jmap: saved draft but could not remove previous version", "email", p.email, "draft", old, "err", derr)
 		}
 	}
 
@@ -296,6 +291,22 @@ func (p *Provider) DeleteDraft(ctx context.Context, providerDraftID string) erro
 		}
 	}
 	return nil
+}
+
+// draftFrom returns the From header for a draft: the sending identity the
+// user picked when one is given and still exists on the server, otherwise the
+// account's primary address. Drafts never fail over a stale alias; sending
+// does the strict identity check.
+func (p *Provider) draftFrom(ctx context.Context, d provider.DraftSave) string {
+	if strings.TrimSpace(d.From) == "" && strings.TrimSpace(d.IdentityID) == "" {
+		return p.email
+	}
+	_, from, err := p.resolveSendingIdentity(ctx, d.IdentityID, d.From)
+	if err != nil || strings.TrimSpace(from) == "" {
+		slog.Debug("jmap: draft sender identity unavailable; using account address", "email", p.email, "from", d.From, "err", err)
+		return p.email
+	}
+	return from
 }
 
 func (p *Provider) lookupMessageID(ctx context.Context, acctID, emailID gojmap.ID) string {
@@ -382,6 +393,7 @@ func (p *Provider) draftItem(m *email.Email) provider.DraftItem {
 		ProviderMessageID: string(m.ID),
 		ProviderThreadID:  string(m.ThreadID),
 		InReplyTo:         inReplyTo,
+		From:              draftSender(m.From),
 		To:                formatAddresses(m.To),
 		Cc:                formatAddresses(m.CC),
 		Bcc:               formatAddresses(m.BCC),
@@ -396,4 +408,14 @@ func (p *Provider) draftItem(m *email.Email) provider.DraftItem {
 		item.Format = "html"
 	}
 	return item
+}
+
+// draftSender returns the bare address of a draft's first From entry.
+func draftSender(list []*jmapmail.Address) string {
+	for _, a := range list {
+		if a != nil && strings.TrimSpace(a.Email) != "" {
+			return strings.TrimSpace(a.Email)
+		}
+	}
+	return ""
 }

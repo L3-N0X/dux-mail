@@ -3,7 +3,9 @@ package jmap
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	gojmap "git.sr.ht/~rockorager/go-jmap"
@@ -173,6 +175,17 @@ func (p *Provider) resumeFullSync(ctx context.Context, state fullSyncCheckpoint,
 				tids, rawCount, err := p.queryThreads(ctx, &email.FilterCondition{InMailbox: mbID}, state.Position, limit)
 				requests++
 				if err != nil {
+					// A monitored label deleted on the server since the
+					// sync started makes strict servers reject the query
+					// (invalidArguments). Retrying the same checkpoint
+					// would fail forever, so skip a mailbox that is gone.
+					var me *methodErr
+					if errors.As(err, &me) && p.mailboxGone(ctx, mbID) {
+						slog.Info("jmap: monitored mailbox no longer exists; skipping it in the full sync", "email", p.email, "mailbox", mbID)
+						state.MailboxIdx++
+						state.Position = 0
+						continue
+					}
 					return checkpoint(err)
 				}
 				for _, tid := range tids {
@@ -795,4 +808,21 @@ func (p *Provider) extractBody(m *email.Email) string {
 		body = mailtext.CleanText(m.Preview)
 	}
 	return mailtext.TruncateAtRune(body, p.bodyCap)
+}
+
+// mailboxGone reports whether mailbox id no longer exists on the server. A
+// failed lookup counts as "still there" so a transient error never drops a
+// mailbox from the sync.
+func (p *Provider) mailboxGone(ctx context.Context, id gojmap.ID) bool {
+	list, err := p.fetchMailboxes(ctx)
+	if err != nil {
+		return false
+	}
+	for _, mb := range list {
+		if mb != nil && mb.ID == id {
+			return false
+		}
+	}
+	p.invalidateMailboxes()
+	return true
 }

@@ -169,3 +169,46 @@ func TestJMAPConfigurableInitialMailboxLimit(t *testing.T) {
 		t.Fatalf("expected 5 threads due to initialMailboxLimit=5, got %d", len(ch.Upserted))
 	}
 }
+
+// A monitored label deleted on the server while a resumable first sync is in
+// progress must be skipped, not retried forever, when the server rejects
+// Email/query on the unknown mailbox.
+func TestJMAPFullSyncSkipsDeletedMonitoredLabel(t *testing.T) {
+	f := newFakeJMAPServer(t)
+	f.mu.Lock()
+	f.strictMailboxFilter = true // mb-gone is not among f.mailboxes
+	f.mu.Unlock()
+
+	cfg, err := accounts.JMAPConfigFromMap(map[string]any{
+		"sessionUrl": f.srv.URL,
+		"authMethod": accounts.JMAPAuthBasic,
+	}, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New("acct-uuid-gone", "alice@example.com", Options{
+		Config:          cfg,
+		Secret:          "pw123",
+		MonitoredLabels: []string{"mb-gone"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	cursor := ""
+	for i := 0; i < 20; i++ {
+		ch, next, err := p.Sync(ctx, cursor)
+		if err != nil {
+			t.Fatalf("Sync round %d: %v", i, err)
+		}
+		cursor = next
+		if !ch.Incomplete {
+			if strings.HasPrefix(cursor, syncCheckpointPrefix) {
+				t.Fatalf("complete sync returned a checkpoint cursor: %q", cursor)
+			}
+			return
+		}
+	}
+	t.Fatal("full sync never completed with a deleted monitored label")
+}

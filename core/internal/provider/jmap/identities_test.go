@@ -90,3 +90,60 @@ func TestJMAPMultiIdentitiesAliasesAndSignatures(t *testing.T) {
 		t.Fatalf("expected billing@alias.example.com in MIME From header:\n%s", raw)
 	}
 }
+
+// A From address or identity ID that no server identity covers must be
+// refused, never silently sent under the default identity.
+func TestJMAPResolveSendingIdentityRejectsUnknownSender(t *testing.T) {
+	f := newFakeJMAPServer(t)
+	f.mu.Lock()
+	f.identities = []map[string]any{
+		{"id": "ident-main", "name": "Alice", "email": "alice@example.com"},
+		{"id": "ident-wild", "name": "Catchall", "email": "*@alias.example.com"},
+	}
+	f.mu.Unlock()
+	p := newTestProvider(t, f)
+	ctx := context.Background()
+
+	cases := []struct {
+		name, id, from string
+		wantErr        bool
+		wantID         string
+	}{
+		{name: "default", wantID: "ident-main"},
+		{name: "exact from", from: "Alice@Example.com", wantID: "ident-main"},
+		{name: "wildcard from", from: "Billing <billing@alias.example.com>", wantID: "ident-wild"},
+		{name: "unknown from", from: "mallory@evil.example", wantErr: true},
+		{name: "unknown id", id: "ident-nope", wantErr: true},
+		{name: "id with foreign from", id: "ident-main", from: "billing@alias.example.com", wantErr: true},
+		{name: "id with matching from", id: "ident-wild", from: "x@alias.example.com", wantID: "ident-wild"},
+		{name: "wildcard identity as chosen in the UI", id: "ident-wild", from: "*@alias.example.com", wantID: "ident-wild"},
+	}
+	for _, tc := range cases {
+		gotID, from, err := p.resolveSendingIdentity(ctx, tc.id, tc.from)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("%s: expected error, got identity %q from %q", tc.name, gotID, from)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
+			continue
+		}
+		if string(gotID) != tc.wantID {
+			t.Errorf("%s: identity = %q, want %q", tc.name, gotID, tc.wantID)
+		}
+		if strings.Contains(from, "*@") {
+			t.Errorf("%s: From header %q contains a wildcard address", tc.name, from)
+		}
+	}
+
+	if err := p.Compose(ctx, provider.ComposeDraft{
+		From:    "mallory@evil.example",
+		To:      []string{"bob@example.org"},
+		Subject: "Spoof",
+		Body:    "x",
+	}); err == nil {
+		t.Fatal("Compose with unmatched From should fail")
+	}
+}

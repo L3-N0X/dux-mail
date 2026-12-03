@@ -28,6 +28,10 @@ FloatingWindow {
     property var identities: []
     property string selectedIdentityId: ""
     property string selectedFrom: ""
+    // Sender saved on a reopened draft, applied once the account's
+    // identities are loaded.
+    property string pendingIdentityId: ""
+    property string pendingFrom: ""
     property string activeTextSignature: ""
     property string activeHtmlSignature: ""
     property var recipients: []
@@ -59,6 +63,27 @@ FloatingWindow {
         activeHtmlSignature = ident.htmlSignature || "";
     }
 
+    // Selects the identity a reopened draft was saved with. Returns false
+    // while identities are not loaded yet (or none matches).
+    function applyPendingIdentity() {
+        if (pendingIdentityId === "" && pendingFrom === "")
+            return false;
+        const wantFrom = pendingFrom.toLowerCase();
+        for (let i = 0; i < identities.length; i++) {
+            const ident = identities[i];
+            const email = (ident.email || "").toLowerCase();
+            const byId = pendingIdentityId !== "" && ident.id === pendingIdentityId;
+            const byFrom = pendingIdentityId === "" && wantFrom !== "" && email === wantFrom;
+            if (byId || byFrom) {
+                selectIdentity(ident);
+                pendingIdentityId = "";
+                pendingFrom = "";
+                return true;
+            }
+        }
+        return false;
+    }
+
     function refreshIdentities() {
         identities = [];
         selectIdentity(null);
@@ -69,6 +94,8 @@ FloatingWindow {
             if (modal.accountId !== target)
                 return;
             modal.identities = list || [];
+            if (modal.applyPendingIdentity())
+                return;
             let chosen = null;
             for (let i = 0; i < modal.identities.length; i++) {
                 if (modal.identities[i].isDefault) {
@@ -100,6 +127,8 @@ FloatingWindow {
         threadId = 0;
         providerThreadId = "";
         inReplyTo = "";
+        pendingIdentityId = "";
+        pendingFrom = "";
         const sendable = DankMailService.composeAccounts();
         accountId = sendable.length > 0 ? sendable[0].id : (DankMailService.accounts.length > 0 ? DankMailService.accounts[0].id : "");
         recipients = [];
@@ -178,7 +207,11 @@ FloatingWindow {
         threadId = d.threadId || 0;
         providerThreadId = d.providerThreadId || "";
         inReplyTo = d.inReplyTo || "";
+        pendingIdentityId = d.identityId || "";
+        pendingFrom = d.from || "";
         accountId = d.accountId || (DankMailService.accounts.length > 0 ? DankMailService.accounts[0].id : "");
+        // Same account as before: identities are already loaded.
+        applyPendingIdentity();
         recipients = (d.to || []).slice();
         ccRecipients = (d.cc || []).slice();
         bccRecipients = (d.bcc || []).slice();
@@ -430,7 +463,9 @@ FloatingWindow {
             "body": isHtml ? "" : bodyInput.text,
             "htmlBody": isHtml ? bodyInput.text : "",
             "format": formatMode === "plain" ? "plain" : (isHtml ? "html" : "markdown"),
-            "attachments": attachments
+            "attachments": attachments,
+            "from": selectedFrom,
+            "identityId": selectedIdentityId
         }, resp => {
             modal.savingDraft = false;
             if (resp.error) {

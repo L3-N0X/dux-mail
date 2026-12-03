@@ -1318,6 +1318,17 @@ Singleton {
         });
     }
 
+    // params: {id, pushTransport?, initialMailboxLimit?, caCertPath?,
+    // webmailUrl?, roleOverrides?}. Omitted keys keep their current value.
+    function updateJmapConfig(params, callback) {
+        sendRequest("accounts.jmap.updateConfig", params, resp => {
+            if (!resp.error)
+                refreshAccounts();
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
+    }
+
     // callback({state, authUrl}) or callback({error}). Pasting the whole
     // downloaded client_secret_*.json into the ID field also works: it
     // is detected and forwarded for the daemon to parse. Passing empty

@@ -26,7 +26,7 @@ type searchSnippetGet struct {
 	ReferenceIDs *gojmap.ResultReference `json:"#emailIds,omitempty"`
 }
 
-func (m *searchSnippetGet) Name() string          { return "SearchSnippet/get" }
+func (m *searchSnippetGet) Name() string           { return "SearchSnippet/get" }
 func (m *searchSnippetGet) Requires() []gojmap.URI { return []gojmap.URI{jmapmail.URI} }
 
 var reHTMLTag = regexp.MustCompile(`<[^>]+>`)

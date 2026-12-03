@@ -10,6 +10,7 @@ import (
 	gojmap "git.sr.ht/~rockorager/go-jmap"
 	"git.sr.ht/~rockorager/go-jmap/mail/identity"
 
+	"github.com/arqueon/dux-mail/core/errdefs"
 	"github.com/arqueon/dux-mail/core/internal/provider"
 )
 
@@ -124,45 +125,68 @@ func bareEmail(raw string) string {
 
 // resolveSendingIdentity selects the JMAP Identity ID and formatted RFC 5322
 // From header for an outgoing message, honoring explicit identityId or from
-// alias overrides (including wildcard *@domain identities).
+// alias overrides (including wildcard *@domain identities). With neither, the
+// default identity is used. A requested identity or From address that no
+// server identity covers is an error: falling back to the default identity
+// would send a From header the server never authorised for this account.
 func (p *Provider) resolveSendingIdentity(ctx context.Context, requestedID, requestedFrom string) (gojmap.ID, string, error) {
 	list, err := p.fetchIdentities(ctx, false)
 	if err != nil {
 		return "", "", err
 	}
+	id, from, err := p.matchSendingIdentity(list, requestedID, requestedFrom)
+	if err == nil {
+		return id, from, nil
+	}
+	// The identity list is cached; an alias created on the server since
+	// then deserves one fresh lookup before the send is refused.
+	fresh, ferr := p.fetchIdentities(ctx, true)
+	if ferr != nil {
+		return "", "", err
+	}
+	return p.matchSendingIdentity(fresh, requestedID, requestedFrom)
+}
 
+func (p *Provider) matchSendingIdentity(list []*identity.Identity, requestedID, requestedFrom string) (gojmap.ID, string, error) {
 	reqID := gojmap.ID(strings.TrimSpace(requestedID))
 	reqFrom := strings.TrimSpace(requestedFrom)
 	reqBare := bareEmail(reqFrom)
-	reqDomain := ""
-	if at := strings.LastIndex(reqBare, "@"); at >= 0 {
-		reqDomain = reqBare[at:]
-	}
 
 	var chosen *identity.Identity
-	if reqID != "" {
+	switch {
+	case reqID != "":
 		for _, id := range list {
 			if id != nil && id.ID == reqID {
 				chosen = id
 				break
 			}
 		}
-	}
-	if chosen == nil && reqBare != "" {
+		if chosen == nil {
+			return "", "", errdefs.Wrap(errdefs.KindPermanent, fmt.Errorf("jmap: sending identity %q not found", reqID))
+		}
+		if reqBare != "" && !identityCovers(chosen, reqBare) {
+			return "", "", errdefs.Wrap(errdefs.KindPermanent, fmt.Errorf("jmap: sending identity %q cannot send as %s", reqID, reqBare))
+		}
+	case reqBare != "":
+		// Prefer an exact address match over a *@domain wildcard.
 		for _, id := range list {
-			if id == nil {
-				continue
-			}
-			if strings.EqualFold(strings.TrimSpace(id.Email), reqBare) {
+			if id != nil && strings.EqualFold(strings.TrimSpace(id.Email), reqBare) {
 				chosen = id
 				break
 			}
-			if chosen == nil && reqDomain != "" && strings.EqualFold(strings.TrimSpace(id.Email), "*"+reqDomain) {
-				chosen = id
+		}
+		if chosen == nil {
+			for _, id := range list {
+				if id != nil && identityCovers(id, reqBare) {
+					chosen = id
+					break
+				}
 			}
 		}
-	}
-	if chosen == nil {
+		if chosen == nil {
+			return "", "", errdefs.Wrap(errdefs.KindPermanent, fmt.Errorf("jmap: no sending identity matches %s", reqBare))
+		}
+	default:
 		defID := pickDefaultIdentity(list, p.email)
 		for _, id := range list {
 			if id != nil && id.ID == defID {
@@ -170,12 +194,13 @@ func (p *Provider) resolveSendingIdentity(ctx context.Context, requestedID, requ
 				break
 			}
 		}
-	}
-	if chosen == nil {
-		return "", "", errors.New("jmap: no matching sending identity found")
+		if chosen == nil {
+			return "", "", errors.New("jmap: no matching sending identity found")
+		}
 	}
 
-	// Build the RFC 5322 From header.
+	// Build the RFC 5322 From header. reqBare is now known to be covered by
+	// the chosen identity; wildcard identities need a concrete address.
 	fromEmail := strings.TrimSpace(chosen.Email)
 	if reqBare != "" && !strings.HasPrefix(reqBare, "*@") {
 		fromEmail = reqBare
@@ -186,4 +211,19 @@ func (p *Provider) resolveSendingIdentity(ctx context.Context, requestedID, requ
 		return chosen.ID, reqFrom, nil
 	}
 	return chosen.ID, formatIdentityFrom(chosen.Name, fromEmail), nil
+}
+
+// identityCovers reports whether id may send as the bare address addr: an
+// exact (case-insensitive) match, or a *@domain wildcard for addr's domain.
+func identityCovers(id *identity.Identity, addr string) bool {
+	if id == nil || addr == "" {
+		return false
+	}
+	idEmail := strings.ToLower(strings.TrimSpace(id.Email))
+	addr = strings.ToLower(addr)
+	if idEmail == addr {
+		return true
+	}
+	at := strings.LastIndex(addr, "@")
+	return at > 0 && strings.HasPrefix(idEmail, "*@") && idEmail[1:] == addr[at:]
 }

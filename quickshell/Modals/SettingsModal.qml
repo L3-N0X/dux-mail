@@ -649,7 +649,71 @@ FloatingWindow {
                         property string jmapNewSecret: ""
                         property string jmapNewUsername: ""
                         property string jmapCredError: ""
+                        property bool editingJmapSettings: false
+                        property bool savingJmapSettings: false
+                        property string jmapSettingsError: ""
+                        property string jmapPush: ""
+                        property string jmapSyncLimit: ""
+                        property string jmapCaCert: ""
+                        property string jmapWebmail: ""
+                        property var jmapRoles: ({})
+                        readonly property var jmapRoleKeys: ["inbox", "archive", "trash", "junk", "sent", "drafts"]
                         readonly property bool isJmapSecretAccount: modelData.type === "jmap" && modelData.authMethod !== "oauth"
+
+                        function loadJmapSettings() {
+                            const j = modelData.jmap || {};
+                            jmapPush = j.pushTransport || "";
+                            jmapSyncLimit = j.initialMailboxLimit > 0 ? String(j.initialMailboxLimit) : "";
+                            jmapCaCert = j.caCertPath || "";
+                            jmapWebmail = j.webmailUrl || "";
+                            const roles = {};
+                            const src = j.roleOverrides || {};
+                            for (let i = 0; i < jmapRoleKeys.length; i++)
+                                roles[jmapRoleKeys[i]] = src[jmapRoleKeys[i]] || "";
+                            jmapRoles = roles;
+                            jmapSettingsError = "";
+                        }
+
+                        function jmapRolePlaceholder(role) {
+                            switch (role) {
+                            case "inbox":
+                                return I18n.tr("Inbox mailbox ID", "settings");
+                            case "archive":
+                                return I18n.tr("Archive mailbox ID", "settings");
+                            case "trash":
+                                return I18n.tr("Trash mailbox ID", "settings");
+                            case "junk":
+                                return I18n.tr("Junk mailbox ID", "settings");
+                            case "sent":
+                                return I18n.tr("Sent mailbox ID", "settings");
+                            default:
+                                return I18n.tr("Drafts mailbox ID", "settings");
+                            }
+                        }
+
+                        function saveJmapSettings() {
+                            const limit = parseInt(jmapSyncLimit.trim());
+                            const roles = {};
+                            for (let i = 0; i < jmapRoleKeys.length; i++)
+                                roles[jmapRoleKeys[i]] = String(jmapRoles[jmapRoleKeys[i]] || "").trim();
+                            jmapSettingsError = "";
+                            savingJmapSettings = true;
+                            DankMailService.updateJmapConfig({
+                                "id": modelData.id,
+                                "pushTransport": jmapPush,
+                                "initialMailboxLimit": isNaN(limit) || limit < 0 ? 0 : limit,
+                                "caCertPath": jmapCaCert.trim(),
+                                "webmailUrl": jmapWebmail.trim(),
+                                "roleOverrides": roles
+                            }, res => {
+                                acctRow.savingJmapSettings = false;
+                                if (res && res.error) {
+                                    acctRow.jmapSettingsError = res.error;
+                                    return;
+                                }
+                                acctRow.editingJmapSettings = false;
+                            });
+                        }
                         Layout.fillWidth: true
                         implicitHeight: accountOuterCol.implicitHeight + Theme.spacingM * 2
                         color: Theme.surfaceContainer
@@ -747,6 +811,19 @@ FloatingWindow {
                                     }
                                 }
 
+                                // JMAP connection settings (push transport, sync
+                                // limit, custom CA, webmail, mailbox overrides).
+                                DankActionButton {
+                                    visible: acctRow.modelData.type === "jmap"
+                                    iconName: "tune"
+                                    iconColor: acctRow.editingJmapSettings ? Theme.primary : Theme.surfaceTextMedium
+                                    onClicked: {
+                                        if (!acctRow.editingJmapSettings)
+                                            acctRow.loadJmapSettings();
+                                        acctRow.editingJmapSettings = !acctRow.editingJmapSettings;
+                                    }
+                                }
+
                                 DankActionButton {
                                     iconName: "delete"
                                     iconColor: Theme.error
@@ -818,6 +895,128 @@ FloatingWindow {
                                     font.pixelSize: Theme.fontSizeSmall
                                     color: Theme.error
                                     wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            // In-place JMAP connection settings editor.
+                            ColumnLayout {
+                                visible: acctRow.editingJmapSettings
+                                Layout.fillWidth: true
+                                spacing: Theme.spacingS
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.spacingS
+
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        text: I18n.tr("Push transport", "settings")
+                                        font.pixelSize: Theme.fontSizeSmall
+                                        color: Theme.surfaceTextMedium
+                                    }
+
+                                    StyledRect {
+                                        Layout.preferredWidth: jmapPushLabel.implicitWidth + Theme.spacingL
+                                        Layout.preferredHeight: 34
+                                        radius: Theme.cornerRadiusSmall
+                                        color: Theme.surfaceContainerHigh
+
+                                        StyledText {
+                                            id: jmapPushLabel
+                                            anchors.centerIn: parent
+                                            text: acctRow.jmapPush === "eventsource" ? "EventSource" : acctRow.jmapPush === "websocket" ? "WebSocket" : I18n.tr("Automatic", "settings")
+                                            font.pixelSize: Theme.fontSizeSmall
+                                        }
+
+                                        StateLayer {
+                                            stateColor: Theme.primary
+                                            onClicked: acctRow.jmapPush = acctRow.jmapPush === "" ? "eventsource" : (acctRow.jmapPush === "eventsource" ? "websocket" : "")
+                                        }
+                                    }
+                                }
+
+                                DankTextField {
+                                    Layout.fillWidth: true
+                                    placeholderText: I18n.tr("Initial sync limit per mailbox (default 200)", "settings")
+                                    text: acctRow.jmapSyncLimit
+                                    onTextChanged: acctRow.jmapSyncLimit = text
+                                }
+
+                                DankTextField {
+                                    Layout.fillWidth: true
+                                    placeholderText: I18n.tr("Custom CA certificate PEM path (optional, LAN TLS)", "account wizard")
+                                    text: acctRow.jmapCaCert
+                                    onTextChanged: acctRow.jmapCaCert = text
+                                }
+
+                                DankTextField {
+                                    Layout.fillWidth: true
+                                    placeholderText: I18n.tr("Webmail URL (optional)", "account wizard")
+                                    text: acctRow.jmapWebmail
+                                    onTextChanged: acctRow.jmapWebmail = text
+                                }
+
+                                StyledText {
+                                    Layout.fillWidth: true
+                                    text: I18n.tr("Mailbox overrides: leave a field empty to detect the mailbox by its server role.", "settings")
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: Theme.surfaceTextMedium
+                                    wrapMode: Text.WordWrap
+                                }
+
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 2
+                                    columnSpacing: Theme.spacingS
+                                    rowSpacing: Theme.spacingS
+
+                                    Repeater {
+                                        model: acctRow.jmapRoleKeys
+
+                                        DankTextField {
+                                            required property string modelData
+                                            Layout.fillWidth: true
+                                            placeholderText: acctRow.jmapRolePlaceholder(modelData)
+                                            text: acctRow.jmapRoles[modelData] || ""
+                                            onTextChanged: {
+                                                if ((acctRow.jmapRoles[modelData] || "") === text)
+                                                    return;
+                                                const next = Object.assign({}, acctRow.jmapRoles);
+                                                next[modelData] = text;
+                                                acctRow.jmapRoles = next;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.spacingS
+
+                                    StyledText {
+                                        Layout.fillWidth: true
+                                        visible: acctRow.jmapSettingsError !== ""
+                                        text: acctRow.jmapSettingsError
+                                        font.pixelSize: Theme.fontSizeSmall
+                                        color: Theme.error
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                        visible: acctRow.jmapSettingsError === ""
+                                    }
+
+                                    DankButton {
+                                        enabled: !acctRow.savingJmapSettings
+                                        busy: acctRow.savingJmapSettings
+                                        text: I18n.tr("Save", "label settings")
+                                        buttonHeight: 34
+                                        horizontalPadding: Theme.spacingM
+                                        backgroundColor: Theme.primary
+                                        textColor: Theme.primaryText
+                                        onClicked: acctRow.saveJmapSettings()
+                                    }
                                 }
                             }
                         }

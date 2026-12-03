@@ -308,6 +308,10 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 		threadID, _ := intParam(p, "threadId")
 		inReplyTo, _ := p["inReplyTo"].(string)
 		providerThreadID, _ := p["providerThreadId"].(string)
+		fromAddr, hasFrom := p["from"].(string)
+		fromAddr = strings.TrimSpace(fromAddr)
+		identityID, hasIdentity := p["identityId"].(string)
+		identityID = strings.TrimSpace(identityID)
 
 		store := d.draftsStore()
 		var providerDraftID, providerMessageID string
@@ -328,6 +332,12 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 					if _, hasFmt := p["format"]; !hasFmt {
 						format = existing.Format
 					}
+				}
+				// Callers that don't know about identities (MCP, older
+				// shells) keep whatever sender the draft already had.
+				if !hasFrom && !hasIdentity {
+					fromAddr = existing.From
+					identityID = existing.IdentityID
 				}
 			}
 		}
@@ -355,6 +365,8 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 						ProviderDraftID:  providerDraftID,
 						ProviderThreadID: providerThreadID,
 						InReplyTo:        inReplyTo,
+						From:             fromAddr,
+						IdentityID:       identityID,
 						To:               to,
 						Cc:               cc,
 						Bcc:              bcc,
@@ -390,6 +402,8 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 			ProviderThreadID:  providerThreadID,
 			ThreadID:          threadID,
 			InReplyTo:         inReplyTo,
+			From:              fromAddr,
+			IdentityID:        identityID,
 			To:                to,
 			Cc:                cc,
 			Bcc:               bcc,

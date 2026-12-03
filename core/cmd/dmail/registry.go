@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	gosync "sync"
 	"time"
@@ -38,7 +37,15 @@ type registry struct {
 	// clients caches the OAuth-authenticated HTTP client per gmail
 	// account (shared by the mail provider and the People API fetcher).
 	clients map[uuid.UUID]*http.Client
+
+	// onCapabilitiesChanged, when set, is told about an account whose
+	// capabilities changed after the background JMAP session probe (for
+	// example a server that turned read-only), so the UI can refresh.
+	onCapabilitiesChanged func(id uuid.UUID)
 }
+
+// jmapProbeTimeout bounds the background JMAP session probe.
+const jmapProbeTimeout = 15 * time.Second
 
 // Client returns the account's OAuth HTTP client, when it has one.
 func (r *registry) Client(id uuid.UUID) (*http.Client, bool) {
@@ -195,21 +202,9 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 				Scopes: jmapCfg.OAuthScopes,
 			}
 			broker := oauth.NewBrokerFor(ep, creds.ClientID, creds.ClientSecret, r.cfg.OAuthBindAddr)
-			oauthCtx := ctx
-			if jmapCfg.CACertPath != "" {
-				if u, uerr := url.Parse(jmapCfg.SessionURL); uerr == nil {
-					tlsCfg, terr := accounts.BuildJMAPTLSConfig(u.Hostname(), jmapCfg.CACertPath)
-					if terr != nil {
-						return nil, terr
-					}
-					oauthCtx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{
-						Timeout: 45 * time.Second,
-						Transport: &http.Transport{
-							Proxy:           http.ProxyFromEnvironment,
-							TLSClientConfig: tlsCfg,
-						},
-					})
-				}
+			oauthCtx, err := accounts.WithJMAPOAuthHTTPClient(ctx, jmapCfg)
+			if err != nil {
+				return nil, err
 			}
 			hc, err := broker.Client(oauthCtx, a.ID.String())
 			if err != nil {
@@ -247,13 +242,27 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 		if err != nil {
 			return nil, err
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		if perr := p.ProbeCapabilities(probeCtx); perr != nil {
-			slog.Debug("jmap capability probe deferred", "account", a.Email, "err", perr)
-		}
-		cancel()
+		// Capabilities start from what was stored when the account was
+		// added; refresh them from the live session in the background so
+		// an unreachable server never delays startup or a reload.
+		go r.probeJMAP(ctx, a.ID, a.Email, p)
 		return p, nil
 	default:
 		return nil, fmt.Errorf("unknown account type %q", a.Type)
+	}
+}
+
+// probeJMAP fetches the JMAP session once to refresh p's dynamic capabilities
+// (read-only, submission, push) and reports a change to onCapabilitiesChanged.
+func (r *registry) probeJMAP(ctx context.Context, id uuid.UUID, email string, p *jmap.Provider) {
+	before := p.Capabilities()
+	probeCtx, cancel := context.WithTimeout(ctx, jmapProbeTimeout)
+	defer cancel()
+	if err := p.ProbeCapabilities(probeCtx); err != nil {
+		slog.Debug("jmap capability probe deferred", "account", email, "err", err)
+		return
+	}
+	if p.Capabilities() != before && r.onCapabilitiesChanged != nil {
+		r.onCapabilitiesChanged(id)
 	}
 }

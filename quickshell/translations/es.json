@@ -198,7 +198,17 @@
     "Trashing also marks read": "Enviar a papelera también marca como leído",
     "Starring moves the thread back to the inbox": "Destacar devuelve el hilo a la bandeja",
     "How often each account is polled for new mail. Shorter is snappier; all options stay well within provider rate limits.": "Cada cuánto se consulta cada cuenta en busca de correo nuevo. Más corto es más ágil; todas las opciones quedan holgadas dentro de los límites del proveedor.",
-    "Labels belong to each account. Labels marked “Always sync” stay in sync with the provider on every sync.": "Las etiquetas pertenecen a cada cuenta. Las marcadas con «Sincronizar siempre» se mantienen sincronizadas con el proveedor en cada sincronización."
+    "Labels belong to each account. Labels marked “Always sync” stay in sync with the provider on every sync.": "Las etiquetas pertenecen a cada cuenta. Las marcadas con «Sincronizar siempre» se mantienen sincronizadas con el proveedor en cada sincronización.",
+    "Push transport": "Transporte push",
+    "Automatic": "Automático",
+    "Initial sync limit per mailbox (default 200)": "Límite de sincronización inicial por buzón (200 por defecto)",
+    "Mailbox overrides: leave a field empty to detect the mailbox by its server role.": "Buzones personalizados: deja un campo vacío para detectar el buzón por su rol en el servidor.",
+    "Inbox mailbox ID": "ID del buzón de entrada",
+    "Archive mailbox ID": "ID del buzón de archivo",
+    "Trash mailbox ID": "ID del buzón de papelera",
+    "Junk mailbox ID": "ID del buzón de spam",
+    "Sent mailbox ID": "ID del buzón de enviados",
+    "Drafts mailbox ID": "ID del buzón de borradores"
   },
   "compose": {
     "New message": "Mensaje nuevo",

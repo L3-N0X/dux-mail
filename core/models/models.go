@@ -22,6 +22,19 @@ type AccountView struct {
 	// ("labels"). Empty (never null) when the provider declares none, or
 	// when the account is currently unavailable.
 	Capabilities []string `json:"capabilities"`
+	// JMAP carries the editable connection settings of a JMAP account
+	// (nil for other providers).
+	JMAP *JMAPSettingsView `json:"jmap,omitempty"`
+}
+
+// JMAPSettingsView mirrors the non-secret JMAP settings that
+// accounts.jmap.updateConfig can change.
+type JMAPSettingsView struct {
+	PushTransport       string            `json:"pushTransport"`
+	InitialMailboxLimit int               `json:"initialMailboxLimit"`
+	CACertPath          string            `json:"caCertPath"`
+	WebmailURL          string            `json:"webmailUrl"`
+	RoleOverrides       map[string]string `json:"roleOverrides"`
 }
 
 type ThreadSummary struct {
@@ -60,6 +73,8 @@ type DraftView struct {
 	ProviderThreadID  string           `json:"providerThreadId,omitempty"`
 	ThreadID          int              `json:"threadId,omitempty"`
 	InReplyTo         string           `json:"inReplyTo,omitempty"`
+	From              string           `json:"from,omitempty"`
+	IdentityID        string           `json:"identityId,omitempty"`
 	To                []string         `json:"to"`
 	Cc                []string         `json:"cc,omitempty"`
 	Bcc               []string         `json:"bcc,omitempty"`

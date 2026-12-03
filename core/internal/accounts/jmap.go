@@ -302,6 +302,32 @@ func (c *JMAPConfig) toMap() map[string]any {
 	return m
 }
 
+// jmapConfigKeys lists every Account.Config key owned by JMAPConfig.toMap.
+// Keys outside this set (such as the monitored "labels" list shared with the
+// other providers) belong to other settings and must survive a config save.
+var jmapConfigKeys = []string{
+	"sessionUrl", "authMethod", "username", "accountId", "webmailUrl",
+	"initialMailboxLimit", "pushTransport", "caCertPath", "roleOverrides",
+	"readOnly", "noSubmission", "oauthIssuer", "oauthAuthUrl",
+	"oauthTokenUrl", "oauthScopes",
+}
+
+// mergeJMAPConfig returns existing with every JMAPConfig-owned key replaced
+// by cfg's values (absent ones cleared) and all other keys kept as they are.
+func mergeJMAPConfig(existing map[string]any, cfg *JMAPConfig) map[string]any {
+	merged := make(map[string]any, len(existing)+len(jmapConfigKeys))
+	for k, v := range existing {
+		merged[k] = v
+	}
+	for _, k := range jmapConfigKeys {
+		delete(merged, k)
+	}
+	for k, v := range cfg.toMap() {
+		merged[k] = v
+	}
+	return merged
+}
+
 // JMAPConfigFromMap decodes Account.Config back into a normalized JMAPConfig.
 func JMAPConfigFromMap(m map[string]any, email string) (JMAPConfig, error) {
 	var cfg JMAPConfig
@@ -396,6 +422,44 @@ func BuildJMAPTLSConfig(host, caCertPath string) (*tls.Config, error) {
 	}
 	tlsCfg.InsecureSkipVerify = IsLoopbackHost(host)
 	return tlsCfg, nil
+}
+
+// JMAPOAuthHTTPClient returns the plain (unauthenticated) HTTP client to use
+// for a JMAP account's OAuth traffic: metadata discovery, the authorization
+// code exchange and token refresh. With a custom CA certificate configured it
+// trusts that CA on top of the system pool, so a self-hosted LAN server whose
+// OAuth endpoints share the private CA works. Without one it returns nil and
+// callers keep their default client.
+func JMAPOAuthHTTPClient(cfg JMAPConfig) (*http.Client, error) {
+	if strings.TrimSpace(cfg.CACertPath) == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(cfg.SessionURL)
+	if err != nil {
+		return nil, err
+	}
+	tlsCfg, err := BuildJMAPTLSConfig(u.Hostname(), cfg.CACertPath)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{
+		Timeout: 45 * time.Second,
+		Transport: &http.Transport{
+			Proxy:           http.ProxyFromEnvironment,
+			TLSClientConfig: tlsCfg,
+		},
+	}, nil
+}
+
+// WithJMAPOAuthHTTPClient returns ctx carrying JMAPOAuthHTTPClient(cfg) for
+// golang.org/x/oauth2 (code exchange and refresh), or ctx unchanged when the
+// account has no custom CA.
+func WithJMAPOAuthHTTPClient(ctx context.Context, cfg JMAPConfig) (context.Context, error) {
+	hc, err := JMAPOAuthHTTPClient(cfg)
+	if err != nil || hc == nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, oauth2.HTTPClient, hc), nil
 }
 
 // NewJMAPHTTPClient constructs an *http.Client configured with JMAP auth
@@ -581,7 +645,7 @@ func AddJMAP(ctx context.Context, db *ent.Client, cfg JMAPConfig, email, secret 
 		return Result{}, err
 	default:
 		if _, err := db.Account.UpdateOne(acct).
-			SetConfig(cfg.toMap()).
+			SetConfig(mergeJMAPConfig(acct.Config, &cfg)).
 			SetStatus(entaccount.StatusActive).
 			SetNeedsReauth(false).
 			SetAuthError("").
@@ -653,7 +717,7 @@ func FinishJMAPOAuth(ctx context.Context, db *ent.Client, cfg JMAPConfig, email 
 		return Result{}, err
 	default:
 		if _, err := db.Account.UpdateOne(acct).
-			SetConfig(cfg.toMap()).
+			SetConfig(mergeJMAPConfig(acct.Config, &cfg)).
 			SetStatus(entaccount.StatusActive).
 			SetNeedsReauth(false).
 			SetAuthError("").
@@ -713,7 +777,7 @@ func UpdateJMAPCredentials(ctx context.Context, db *ent.Client, accountID uuid.U
 	cfg.NoSubmission = !info.HasSubmission
 
 	if _, err := db.Account.UpdateOne(acct).
-		SetConfig(cfg.toMap()).
+		SetConfig(mergeJMAPConfig(acct.Config, &cfg)).
 		SetStatus(entaccount.StatusActive).
 		SetNeedsReauth(false).
 		SetAuthError("").
@@ -780,17 +844,7 @@ func UpdateJMAPConfig(ctx context.Context, db *ent.Client, accountID uuid.UUID, 
 		}
 	}
 	// Preserve any extra keys (such as monitored "labels") already in Account.Config.
-	merged := map[string]any{}
-	for k, v := range acct.Config {
-		merged[k] = v
-	}
-	for _, k := range []string{"webmailUrl", "caCertPath", "pushTransport", "initialMailboxLimit", "roleOverrides"} {
-		delete(merged, k)
-	}
-	for k, v := range cfg.toMap() {
-		merged[k] = v
-	}
-	if _, err := db.Account.UpdateOne(acct).SetConfig(merged).Save(ctx); err != nil {
+	if _, err := db.Account.UpdateOne(acct).SetConfig(mergeJMAPConfig(acct.Config, &cfg)).Save(ctx); err != nil {
 		return JMAPConfig{}, err
 	}
 	return cfg, nil

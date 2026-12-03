@@ -116,6 +116,9 @@ func runDaemon(shellDir string, hidden bool) error {
 		exit:     cancel,
 		flows:    newFlowRegistry(),
 	}
+	d.registry.onCapabilitiesChanged = func(id uuid.UUID) {
+		d.bus.Publish("accounts.changed", map[string]any{"accountId": id.String()})
+	}
 	d.touchActivity()
 	d.queue = dsync.NewQueue(db, d.bus, d.currentPolicies)
 

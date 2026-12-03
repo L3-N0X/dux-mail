@@ -221,12 +221,15 @@ type ContactsFetcher interface {
 	FetchContacts(ctx context.Context) ([]ContactEntry, error)
 }
 
-// DraftItem represents a draft stored locally or on a remote provider.
+// DraftItem represents a draft stored locally or on a remote provider. From
+// is the bare sender address stored on the remote draft, when the provider
+// reports one, so the chosen alias can be restored.
 type DraftItem struct {
 	ProviderDraftID   string           `json:"providerDraftId,omitempty"`
 	ProviderMessageID string           `json:"providerMessageId,omitempty"`
 	ProviderThreadID  string           `json:"providerThreadId,omitempty"`
 	InReplyTo         string           `json:"inReplyTo,omitempty"`
+	From              string           `json:"from,omitempty"`
 	To                []string         `json:"to"`
 	Cc                []string         `json:"cc,omitempty"`
 	Bcc               []string         `json:"bcc,omitempty"`
@@ -239,11 +242,15 @@ type DraftItem struct {
 	Attachments       []AttachmentFile `json:"attachments,omitempty"`
 }
 
-// DraftSave holds parameters to create or update a remote draft.
+// DraftSave holds parameters to create or update a remote draft. From and
+// IdentityID optionally select the sending identity the draft is written
+// from, mirroring ComposeDraft; empty means the account's primary address.
 type DraftSave struct {
 	ProviderDraftID  string           `json:"providerDraftId,omitempty"`
 	ProviderThreadID string           `json:"providerThreadId,omitempty"`
 	InReplyTo        string           `json:"inReplyTo,omitempty"`
+	From             string           `json:"from,omitempty"`
+	IdentityID       string           `json:"identityId,omitempty"`
 	To               []string         `json:"to"`
 	Cc               []string         `json:"cc,omitempty"`
 	Bcc              []string         `json:"bcc,omitempty"`

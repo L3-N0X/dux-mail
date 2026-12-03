@@ -22,6 +22,7 @@ import (
 	"github.com/arqueon/dux-mail/core/ent"
 	"github.com/arqueon/dux-mail/core/internal/keyring"
 	"github.com/arqueon/dux-mail/core/internal/oauth"
+	zkeyring "github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"
 )
 
@@ -123,6 +124,8 @@ func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
 	// 1. Basic auth with explicit username (common on Stalwart).
 	wantAuth = "Basic " + base64.StdEncoding.EncodeToString([]byte("alice:secret-pass"))
 	db := openTestDB(t)
+	// In-memory keyring: never block on (or write to) the desktop Secret Service.
+	zkeyring.MockInit()
 	keyring.SetFallbackDB(db)
 	t.Cleanup(func() { keyring.SetFallbackDB(nil) })
 
@@ -175,6 +178,31 @@ func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
 		t.Fatalf("expected update of existing account, got %+v", res2)
 	}
 
+	// Monitored labels live in the same Account.Config map; re-authorising
+	// below (OAuth and in-place secret update) must not drop them.
+	{
+		a, err := db.Account.Get(context.Background(), uuid.MustParse(res.AccountID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfgMap := a.Config
+		cfgMap["labels"] = []any{"mb-custom"}
+		if _, err := db.Account.UpdateOne(a).SetConfig(cfgMap).Save(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertLabelsKept := func(step string) {
+		t.Helper()
+		a, err := db.Account.Get(context.Background(), uuid.MustParse(res.AccountID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels, ok := a.Config["labels"].([]any)
+		if !ok || len(labels) != 1 || labels[0] != "mb-custom" {
+			t.Fatalf("%s dropped monitored labels: config=%v", step, a.Config)
+		}
+	}
+
 	// 3. OAuth finish stores endpoints in config and token + client creds in keyring.
 	wantAuth = "Bearer oauth-access-99"
 	res3, err := FinishJMAPOAuth(context.Background(), db, JMAPConfig{
@@ -194,6 +222,7 @@ func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
 	if res3.AccountID != res.AccountID {
 		t.Fatalf("expected OAuth update of existing account, got %+v", res3)
 	}
+	assertLabelsKept("FinishJMAPOAuth")
 	acct3, err := db.Account.Get(context.Background(), uuid.MustParse(res3.AccountID))
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +264,7 @@ func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
 	if updRes.AccountID != res.AccountID {
 		t.Fatalf("unexpected UpdateJMAPCredentials result: %+v", updRes)
 	}
+	assertLabelsKept("UpdateJMAPCredentials")
 	refreshed, err := db.Account.Get(context.Background(), acctUUID)
 	if err != nil {
 		t.Fatal(err)
@@ -312,8 +342,27 @@ func TestJMAPCustomCATLSAndConfigPatch(t *testing.T) {
 		t.Fatalf("expected accountId u1, got %q", info.AccountID)
 	}
 
+	// OAuth traffic (discovery, code exchange, refresh) trusts the same custom CA.
+	if hc, err := JMAPOAuthHTTPClient(JMAPConfig{SessionURL: tlsSrv.URL}); err != nil || hc != nil {
+		t.Fatalf("JMAPOAuthHTTPClient without CA = %v, %v; want nil, nil", hc, err)
+	}
+	if _, err := JMAPOAuthHTTPClient(JMAPConfig{SessionURL: tlsSrv.URL, CACertPath: badPath}); err == nil {
+		t.Fatal("expected JMAPOAuthHTTPClient to reject an invalid CA file")
+	}
+	oauthHC, err := JMAPOAuthHTTPClient(JMAPConfig{SessionURL: tlsSrv.URL, CACertPath: caPath})
+	if err != nil || oauthHC == nil {
+		t.Fatalf("JMAPOAuthHTTPClient with CA: %v", err)
+	}
+	resp, err := oauthHC.Get(tlsSrv.URL + "/jmap/session")
+	if err != nil {
+		t.Fatalf("OAuth HTTP client did not trust the custom CA: %v", err)
+	}
+	_ = resp.Body.Close()
+
 	// Verify UpdateJMAPConfig patches roleOverrides, caCertPath, pushTransport, and preserves monitored labels.
 	db := openTestDB(t)
+	// In-memory keyring: never block on (or write to) the desktop Secret Service.
+	zkeyring.MockInit()
 	keyring.SetFallbackDB(db)
 	t.Cleanup(func() { keyring.SetFallbackDB(nil) })
 

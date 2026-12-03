@@ -220,6 +220,10 @@ func (r *Repo) Accounts(ctx context.Context) ([]models.AccountView, error) {
 			return nil, err
 		}
 		authMethod, _ := a.Config["authMethod"].(string)
+		var jmapView *models.JMAPSettingsView
+		if a.Type == account.TypeJmap {
+			jmapView = jmapSettingsView(a.Config)
+		}
 		out = append(out, models.AccountView{
 			ID:           a.ID.String(),
 			Type:         string(a.Type),
@@ -234,6 +238,7 @@ func (r *Repo) Accounts(ctx context.Context) ([]models.AccountView, error) {
 			LastSyncAt:   a.LastSyncAt,
 			Unread:       unread,
 			Capabilities: []string{},
+			JMAP:         jmapView,
 		})
 	}
 	return out, nil
@@ -362,4 +367,34 @@ func (r *Repo) ThreadMessageIDs(ctx context.Context, accountID uuid.UUID, provid
 		}
 	}
 	return out, nil
+}
+
+// jmapSettingsView reads the editable JMAP settings straight from the stored
+// account config (the keys written by accounts.JMAPConfig).
+func jmapSettingsView(cfg map[string]any) *models.JMAPSettingsView {
+	v := &models.JMAPSettingsView{RoleOverrides: map[string]string{}}
+	v.PushTransport, _ = cfg["pushTransport"].(string)
+	v.CACertPath, _ = cfg["caCertPath"].(string)
+	v.WebmailURL, _ = cfg["webmailUrl"].(string)
+	switch n := cfg["initialMailboxLimit"].(type) {
+	case float64:
+		v.InitialMailboxLimit = int(n)
+	case int:
+		v.InitialMailboxLimit = n
+	}
+	switch ro := cfg["roleOverrides"].(type) {
+	case map[string]any:
+		for k, val := range ro {
+			if s, ok := val.(string); ok && s != "" {
+				v.RoleOverrides[k] = s
+			}
+		}
+	case map[string]string:
+		for k, s := range ro {
+			if s != "" {
+				v.RoleOverrides[k] = s
+			}
+		}
+	}
+	return v
 }

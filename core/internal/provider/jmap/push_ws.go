@@ -64,20 +64,15 @@ func (p *Provider) wsStreamOnce(
 		wsCfg.TlsConfig = p.client.TLSConfigForHost(u.Hostname())
 	}
 
-	conn, err := websocket.DialConfig(wsCfg)
+	// DialContext (unlike DialConfig) aborts a stalled TCP/TLS/handshake
+	// attempt as soon as ctx is cancelled, so shutdown and reload never wait
+	// on an unreachable push endpoint.
+	conn, err := wsCfg.DialContext(ctx)
 	if err != nil {
-		var dialErr *websocket.DialError
-		if errors.As(err, &dialErr) {
-			// Map HTTP 401/403 handshake rejections cleanly onto httpError.
-			msg := strings.ToLower(dialErr.Error())
-			if strings.Contains(msg, "401") || strings.Contains(msg, "unauthorized") {
-				return &httpError{Status: http.StatusUnauthorized, Detail: dialErr.Error()}
-			}
-			if strings.Contains(msg, "403") || strings.Contains(msg, "forbidden") {
-				return &httpError{Status: http.StatusForbidden, Detail: dialErr.Error()}
-			}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		return err
+		return p.wsDialError(ctx, err)
 	}
 
 	// Close the WebSocket immediately if ctx is cancelled.
@@ -141,4 +136,25 @@ func (p *Provider) wsStreamOnce(
 		}
 		p.handlePushPayload(raw, acctID, onChange)
 	}
+}
+
+// wsDialError turns a failed WebSocket handshake into an error the push loop
+// can act on. x/net/websocket reports every non-101 handshake response as the
+// bare ErrBadStatus without the HTTP code, so a revoked credential would look
+// like a transient failure and be retried forever. On a rejected handshake we
+// therefore re-fetch the JMAP session with the same credentials: a 401/403
+// there is returned as the auth error it is; anything else keeps the original
+// handshake error so the caller backs off and retries.
+func (p *Provider) wsDialError(ctx context.Context, err error) error {
+	var dialErr *websocket.DialError
+	if !errors.As(err, &dialErr) || !errors.Is(dialErr.Err, websocket.ErrBadStatus) {
+		return err
+	}
+	if _, _, serr := p.client.refreshSession(ctx); serr != nil {
+		var he *httpError
+		if errors.As(serr, &he) && (he.Status == http.StatusUnauthorized || he.Status == http.StatusForbidden) {
+			return he
+		}
+	}
+	return fmt.Errorf("jmap ws push: handshake rejected: %w", err)
 }

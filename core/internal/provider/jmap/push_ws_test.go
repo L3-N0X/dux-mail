@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 
 	"golang.org/x/net/websocket"
 
+	"github.com/arqueon/dux-mail/core/errdefs"
 	"github.com/arqueon/dux-mail/core/internal/accounts"
 )
 
@@ -250,5 +252,124 @@ func TestJMAPWebSocketPreferredDirectly(t *testing.T) {
 	}
 	if sseHit.Load() {
 		t.Fatal("expected websocket preference to connect directly without hitting EventSource")
+	}
+}
+
+// A WebSocket-only server that rejects the handshake because the credential
+// was revoked must surface an auth error instead of being retried forever,
+// even though x/net/websocket hides the HTTP status of the rejection.
+func TestJMAPWebSocketRevokedCredentialReportsAuthError(t *testing.T) {
+	var revoked atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if revoked.Load() {
+			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/.well-known/jmap":
+			http.Redirect(w, r, "/jmap/session", http.StatusTemporaryRedirect)
+		case "/jmap/session":
+			// Serve the session once, then revoke the token for every
+			// later request, including the WebSocket upgrade.
+			revoked.Store(true)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"capabilities": map[string]any{
+					"urn:ietf:params:jmap:core": map[string]any{},
+					"urn:ietf:params:jmap:mail": map[string]any{},
+					"urn:ietf:params:jmap:websocket": map[string]any{
+						"url":          "ws://" + r.Host + "/jmap/ws",
+						"supportsPush": true,
+					},
+				},
+				"accounts":        map[string]any{"acct1": map[string]any{"name": "alice@example.com"}},
+				"primaryAccounts": map[string]string{"urn:ietf:params:jmap:mail": "acct1"},
+				"username":        "alice@example.com",
+				"apiUrl":          "http://" + r.Host + "/jmap/",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg, err := accounts.JMAPConfigFromMap(map[string]any{
+		"sessionUrl":    srv.URL,
+		"authMethod":    accounts.JMAPAuthBearer,
+		"pushTransport": "websocket",
+	}, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New("acct-ws-3", "alice@example.com", Options{Config: cfg, Secret: "tok-ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.pushBackoffBase = int64(20 * time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.Watch(ctx, func() {}, nil) }()
+
+	select {
+	case err := <-done:
+		if errdefs.KindOf(err) != errdefs.KindAuth {
+			t.Fatalf("Watch error = %v (kind %v), want auth error", err, errdefs.KindOf(err))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("push kept retrying a revoked WebSocket credential instead of reporting auth error")
+	}
+}
+
+// Cancelling the context must abort a WebSocket dial that never completes
+// its handshake (a server that accepts TCP and then stalls).
+func TestJMAPWebSocketDialHonoursCancellation(t *testing.T) {
+	// A listener that accepts connections and never answers the upgrade.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, c)
+		}
+	}()
+
+	cfg, err := accounts.JMAPConfigFromMap(map[string]any{
+		"sessionUrl": "http://" + ln.Addr().String() + "/jmap/session",
+		"authMethod": accounts.JMAPAuthBearer,
+	}, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := New("acct-ws-4", "alice@example.com", Options{Config: cfg, Secret: "tok-ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- p.wsStreamOnce(ctx, "ws://"+ln.Addr().String()+"/jmap/ws", "acct1", 0, func() {}, func() {})
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("wsStreamOnce ignored context cancellation during the handshake")
 	}
 }

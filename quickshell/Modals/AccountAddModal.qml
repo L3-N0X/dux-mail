@@ -297,7 +297,8 @@ FloatingWindow {
                 "sessionUrl": jmapServer.trim(),
                 "clientId": jmapClientId.trim(),
                 "clientSecret": jmapClientSecret.trim(),
-                "webmailUrl": jmapWebmail.trim()
+                "webmailUrl": jmapWebmail.trim(),
+                "caCertPath": jmapCaCert.trim()
             }, res => {
                 if (res.error) {
                     flowError = res.error;

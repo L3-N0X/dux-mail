@@ -3177,7 +3177,9 @@ FloatingWindow {
                                 "subject": subj,
                                 "body": replyInput.text,
                                 "format": replyArea.formatMode === "plain" ? "plain" : "markdown",
-                                "attachments": attachments
+                                "attachments": attachments,
+                                "from": replyArea.selectedFrom,
+                                "identityId": replyArea.selectedIdentityId
                             }, resp => {
                                 replyArea.savingDraft = false;
                                 if (resp.error) {
@@ -3212,7 +3214,9 @@ FloatingWindow {
                                 "subject": subj,
                                 "body": replyInput.text,
                                 "format": replyArea.formatMode,
-                                "attachments": attachments
+                                "attachments": attachments,
+                                "from": replyArea.selectedFrom,
+                                "identityId": replyArea.selectedIdentityId
                             });
                             replyArea.reset();
                         }
