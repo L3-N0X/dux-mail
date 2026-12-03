@@ -44,6 +44,32 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 	srv.Register("accounts.list", func(ctx context.Context, _ map[string]any) (any, error) {
 		return d.accountViews(ctx)
 	})
+
+	srv.Register("accounts.identities", func(ctx context.Context, p map[string]any) (any, error) {
+		accountStr, _ := p["account"].(string)
+		accountID, err := uuid.Parse(accountStr)
+		if err != nil {
+			return nil, fmt.Errorf("bad account id")
+		}
+		if d.registry != nil {
+			if prov, ok := d.registry.Provider(accountID); ok {
+				if lister, ok := prov.(provider.IdentityLister); ok {
+					list, err := lister.ListIdentities(ctx)
+					if err == nil && len(list) > 0 {
+						return list, nil
+					}
+				}
+			}
+		}
+		acct, err := d.db.Account.Get(ctx, accountID)
+		if err != nil {
+			return nil, err
+		}
+		return []provider.Identity{{
+			Email:     acct.Email,
+			IsDefault: true,
+		}}, nil
+	})
 	d.registerLabelIPC(srv)
 
 	srv.Register("threads.list", func(ctx context.Context, p map[string]any) (any, error) {
@@ -163,6 +189,8 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 		}
 		replyAll, _ := p["replyAll"].(bool)
 		draftID, _ := p["draftId"].(string)
+		fromAddr, _ := p["from"].(string)
+		identityID, _ := p["identityId"].(string)
 
 		detail, err := d.repo.GetThread(ctx, id)
 		if err != nil {
@@ -187,6 +215,8 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 			ThreadIDs: []string{detail.ProviderThreadID},
 			Payload: dsync.OpPayload{Reply: &provider.ReplyDraft{
 				InReplyToMessageID: last.ProviderMessageID,
+				From:               strings.TrimSpace(fromAddr),
+				IdentityID:         strings.TrimSpace(identityID),
 				Body:               body,
 				HTMLBody:           htmlBody,
 				Format:             format,
@@ -211,6 +241,10 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 			return nil, fmt.Errorf("bad account id")
 		}
 		draft := provider.ComposeDraft{}
+		draft.From, _ = p["from"].(string)
+		draft.From = strings.TrimSpace(draft.From)
+		draft.IdentityID, _ = p["identityId"].(string)
+		draft.IdentityID = strings.TrimSpace(draft.IdentityID)
 		draft.Subject, _ = p["subject"].(string)
 		draft.Body, _ = p["body"].(string)
 		draft.HTMLBody, _ = p["htmlBody"].(string)
@@ -274,6 +308,10 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 		threadID, _ := intParam(p, "threadId")
 		inReplyTo, _ := p["inReplyTo"].(string)
 		providerThreadID, _ := p["providerThreadId"].(string)
+		fromAddr, hasFrom := p["from"].(string)
+		fromAddr = strings.TrimSpace(fromAddr)
+		identityID, hasIdentity := p["identityId"].(string)
+		identityID = strings.TrimSpace(identityID)
 
 		store := d.draftsStore()
 		var providerDraftID, providerMessageID string
@@ -294,6 +332,12 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 					if _, hasFmt := p["format"]; !hasFmt {
 						format = existing.Format
 					}
+				}
+				// Callers that don't know about identities (MCP, older
+				// shells) keep whatever sender the draft already had.
+				if !hasFrom && !hasIdentity {
+					fromAddr = existing.From
+					identityID = existing.IdentityID
 				}
 			}
 		}
@@ -321,6 +365,8 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 						ProviderDraftID:  providerDraftID,
 						ProviderThreadID: providerThreadID,
 						InReplyTo:        inReplyTo,
+						From:             fromAddr,
+						IdentityID:       identityID,
 						To:               to,
 						Cc:               cc,
 						Bcc:              bcc,
@@ -356,6 +402,8 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 			ProviderThreadID:  providerThreadID,
 			ThreadID:          threadID,
 			InReplyTo:         inReplyTo,
+			From:              fromAddr,
+			IdentityID:        identityID,
 			To:                to,
 			Cc:                cc,
 			Bcc:               bcc,

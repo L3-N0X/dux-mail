@@ -17,6 +17,8 @@ import (
 	"github.com/arqueon/dux-mail/core/api/server"
 	"github.com/arqueon/dux-mail/core/config"
 	"github.com/arqueon/dux-mail/core/ent"
+	entaccount "github.com/arqueon/dux-mail/core/ent/account"
+	entcontact "github.com/arqueon/dux-mail/core/ent/contact"
 	"github.com/arqueon/dux-mail/core/internal/bus"
 	"github.com/arqueon/dux-mail/core/internal/contacts"
 	"github.com/arqueon/dux-mail/core/internal/drafts"
@@ -25,6 +27,7 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/keyring"
 	"github.com/arqueon/dux-mail/core/internal/notify"
 	"github.com/arqueon/dux-mail/core/internal/paths"
+	"github.com/arqueon/dux-mail/core/internal/provider"
 	"github.com/arqueon/dux-mail/core/internal/provider/gmail"
 	"github.com/arqueon/dux-mail/core/internal/rules"
 	"github.com/arqueon/dux-mail/core/internal/settings"
@@ -112,6 +115,9 @@ func runDaemon(shellDir string, hidden bool) error {
 		reload:   make(chan struct{}, 1),
 		exit:     cancel,
 		flows:    newFlowRegistry(),
+	}
+	d.registry.onCapabilitiesChanged = func(id uuid.UUID) {
+		d.bus.Publish("accounts.changed", map[string]any{"accountId": id.String()})
 	}
 	d.touchActivity()
 	d.queue = dsync.NewQueue(db, d.bus, d.currentPolicies)
@@ -252,27 +258,40 @@ func (d *daemon) contactsLoop(ctx context.Context) {
 	defer mailTick.Stop()
 	defer googleTick.Stop()
 
-	sweepGoogle := func() {
+	sweepRemote := func() {
 		accts, err := d.db.Account.Query().All(ctx)
 		if err != nil {
 			return
 		}
 		for _, a := range accts {
-			hc, ok := d.registry.Client(a.ID)
-			if !ok {
-				continue
-			}
-			err := contacts.FetchGoogle(ctx, d.db, a.ID, hc)
-			switch {
-			case err == nil:
-				d.contactsReauth.Store(a.ID.String(), false)
-			case contacts.IsInsufficientScope(err):
-				// Token predates the contacts scopes: flag it so the
-				// compose UI can suggest a re-consent.
-				d.contactsReauth.Store(a.ID.String(), true)
-				slog.Info("google contacts need re-consent", "account", a.Email)
-			default:
-				slog.Debug("google contacts fetch failed", "account", a.Email, "err", err)
+			switch a.Type {
+			case entaccount.TypeGmail:
+				hc, ok := d.registry.Client(a.ID)
+				if !ok {
+					continue
+				}
+				err := contacts.FetchGoogle(ctx, d.db, a.ID, hc)
+				switch {
+				case err == nil:
+					d.contactsReauth.Store(a.ID.String(), false)
+				case contacts.IsInsufficientScope(err):
+					// Token predates the contacts scopes: flag it so the
+					// compose UI can suggest a re-consent.
+					d.contactsReauth.Store(a.ID.String(), true)
+					slog.Info("google contacts need re-consent", "account", a.Email)
+				default:
+					slog.Debug("google contacts fetch failed", "account", a.Email, "err", err)
+				}
+			case entaccount.TypeJmap:
+				prov, ok := d.registry.Provider(a.ID)
+				if !ok {
+					continue
+				}
+				if cf, ok := prov.(provider.ContactsFetcher); ok {
+					if err := contacts.FetchFromProvider(ctx, d.db, a.ID, cf, entcontact.SourceJmap); err != nil && ctx.Err() == nil {
+						slog.Debug("jmap contacts fetch failed", "account", a.Email, "err", err)
+					}
+				}
 			}
 		}
 	}
@@ -280,7 +299,7 @@ func (d *daemon) contactsLoop(ctx context.Context) {
 	if err := contacts.IndexMail(ctx, d.db); err != nil && ctx.Err() == nil {
 		slog.Warn("contact mail index failed", "err", err)
 	}
-	sweepGoogle()
+	sweepRemote()
 
 	for {
 		select {
@@ -291,7 +310,7 @@ func (d *daemon) contactsLoop(ctx context.Context) {
 				slog.Warn("contact mail index failed", "err", err)
 			}
 		case <-googleTick.C:
-			sweepGoogle()
+			sweepRemote()
 		}
 	}
 }

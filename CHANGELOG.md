@@ -2,6 +2,16 @@
 
 All notable changes to **Dux Mail** (`dux-mail`, formerly **DankMail** — `dmail` daemon, `dmail mcp` server, Quickshell UI, and the **Dux Mail** `dankmailUnread` Dux Shell companion) are documented in this file.
 
+## [Unreleased]
+
+### Added — JMAP Accounts (Stalwart, Fastmail, self-hosted)
+- **Native JMAP provider** (RFC 8620/8621): `/.well-known/jmap` session discovery, login with password, API token or OAuth 2.0 / OIDC (PKCE), Stalwart and Fastmail presets, and setup via **Add account → JMAP** or `dmail account add jmap`. See [docs/jmap-setup.md](docs/jmap-setup.md).
+- **Sync & push:** resumable first sync with a configurable per-mailbox limit, incremental `Email/changes`/`Thread/changes`, and live updates over EventSource or RFC 8887 WebSocket push.
+- **Mail features:** custom mailboxes as labels, two-way synced drafts, multiple sending identities and aliases with server signatures, server-side search with snippets, and RFC 9610 JMAP Contacts in recipient autocomplete.
+- **Capability-aware UI:** compose and reply are hidden for read-only accounts or servers without JMAP submission support.
+- **Self-hosted servers:** optional custom CA certificate and mailbox-role overrides for servers that don't advertise roles.
+- **Account management:** update credentials and JMAP settings in place from **Settings → Accounts** or with `dmail account jmap-credentials` / `dmail account jmap-config`.
+
 ## [0.7.2] - 2026-12-01
 
 ### Added — In-App & Plugin Onboarding (`dmail`, Dependencies, Accounts vs. Gmail MCP)

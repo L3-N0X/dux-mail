@@ -65,7 +65,9 @@ var overrides = map[string]map[string]string{
 		// cli: account management
 		"Note:":                                               "Nota:",
 		"Password (or app password): ":                        "Contraseña (o app password): ",
+		"API or bearer token: ":                               "Token API o bearer: ",
 		"Testing the IMAP connection…":                        "Probando conexión IMAP…",
+		"Testing the JMAP connection…":                        "Probando conexión JMAP…",
 		"Google OAuth client saved.":                          "Cliente OAuth de Google guardado.",
 		"Microsoft OAuth client saved.":                       "Cliente OAuth de Microsoft guardado.",
 		"Account %s updated (%s).\n":                          "Cuenta %s actualizada (%s).\n",
@@ -110,7 +112,9 @@ var overrides = map[string]map[string]string{
 		// cli: account management
 		"Note:":                                               "Observação:",
 		"Password (or app password): ":                        "Senha (ou senha de app): ",
+		"API or bearer token: ":                               "Token de API ou bearer: ",
 		"Testing the IMAP connection…":                        "Testando a conexão IMAP…",
+		"Testing the JMAP connection…":                        "Testando a conexão JMAP…",
 		"Google OAuth client saved.":                          "Cliente OAuth do Google salvo.",
 		"Microsoft OAuth client saved.":                       "Cliente OAuth da Microsoft salvo.",
 		"Account %s updated (%s).\n":                          "Conta %s atualizada (%s).\n",

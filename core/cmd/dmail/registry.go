@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"strings"
 	gosync "sync"
+	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/oauth2"
 
 	"github.com/arqueon/dux-mail/core/config"
 	"github.com/arqueon/dux-mail/core/ent"
@@ -19,6 +21,7 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/provider"
 	"github.com/arqueon/dux-mail/core/internal/provider/gmail"
 	"github.com/arqueon/dux-mail/core/internal/provider/imap"
+	"github.com/arqueon/dux-mail/core/internal/provider/jmap"
 	"github.com/arqueon/dux-mail/core/internal/provider/microsoft"
 )
 
@@ -34,7 +37,15 @@ type registry struct {
 	// clients caches the OAuth-authenticated HTTP client per gmail
 	// account (shared by the mail provider and the People API fetcher).
 	clients map[uuid.UUID]*http.Client
+
+	// onCapabilitiesChanged, when set, is told about an account whose
+	// capabilities changed after the background JMAP session probe (for
+	// example a server that turned read-only), so the UI can refresh.
+	onCapabilitiesChanged func(id uuid.UUID)
 }
+
+// jmapProbeTimeout bounds the background JMAP session probe.
+const jmapProbeTimeout = 15 * time.Second
 
 // Client returns the account's OAuth HTTP client, when it has one.
 func (r *registry) Client(id uuid.UUID) (*http.Client, bool) {
@@ -166,7 +177,92 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 			SMTPPassword: smtpPW,
 			BodyCapBytes: r.cfg.BodyCapKB * 1024,
 		}), nil
+	case account.TypeJmap:
+		jmapCfg, err := accounts.JMAPConfigFromMap(a.Config, a.Email)
+		if err != nil {
+			return nil, err
+		}
+		opts := jmap.Options{
+			Config:       jmapCfg,
+			BodyCapBytes: r.cfg.BodyCapKB * 1024,
+		}
+		if jmapCfg.AuthMethod == accounts.JMAPAuthOAuth {
+			creds, err := oauth.LoadClientCreds(a.ID.String())
+			if err != nil || strings.TrimSpace(creds.ClientID) == "" {
+				return nil, fmt.Errorf("missing JMAP OAuth client credentials in keyring for %s", a.Email)
+			}
+			if jmapCfg.OAuthAuthURL == "" || jmapCfg.OAuthTokenURL == "" {
+				return nil, fmt.Errorf("missing JMAP OAuth endpoint URLs for %s", a.Email)
+			}
+			ep := oauth.Endpoints{
+				Endpoint: oauth2.Endpoint{
+					AuthURL:  jmapCfg.OAuthAuthURL,
+					TokenURL: jmapCfg.OAuthTokenURL,
+				},
+				Scopes: jmapCfg.OAuthScopes,
+			}
+			broker := oauth.NewBrokerFor(ep, creds.ClientID, creds.ClientSecret, r.cfg.OAuthBindAddr)
+			oauthCtx, err := accounts.WithJMAPOAuthHTTPClient(ctx, jmapCfg)
+			if err != nil {
+				return nil, err
+			}
+			hc, err := broker.Client(oauthCtx, a.ID.String())
+			if err != nil {
+				return nil, err
+			}
+			ts, _ := broker.TokenSource(oauthCtx, a.ID.String())
+			r.mu.Lock()
+			r.clients[a.ID] = hc
+			r.mu.Unlock()
+			opts.HTTPClient = hc
+			if ts != nil {
+				opts.AuthHeaderFunc = func(context.Context) (string, error) {
+					tok, terr := ts.Token()
+					if terr != nil {
+						return "", terr
+					}
+					return "Bearer " + tok.AccessToken, nil
+				}
+			}
+		} else {
+			secret, err := keyring.Get(a.ID.String(), keyring.KeyJMAPSecret)
+			if err != nil || secret == "" {
+				return nil, fmt.Errorf("missing JMAP credentials in keyring for %s", a.Email)
+			}
+			opts.Secret = secret
+		}
+		if labels, ok := a.Config["labels"].([]any); ok {
+			for _, l := range labels {
+				if s, ok := l.(string); ok {
+					opts.MonitoredLabels = append(opts.MonitoredLabels, s)
+				}
+			}
+		}
+		p, err := jmap.New(a.ID.String(), a.Email, opts)
+		if err != nil {
+			return nil, err
+		}
+		// Capabilities start from what was stored when the account was
+		// added; refresh them from the live session in the background so
+		// an unreachable server never delays startup or a reload.
+		go r.probeJMAP(ctx, a.ID, a.Email, p)
+		return p, nil
 	default:
 		return nil, fmt.Errorf("unknown account type %q", a.Type)
+	}
+}
+
+// probeJMAP fetches the JMAP session once to refresh p's dynamic capabilities
+// (read-only, submission, push) and reports a change to onCapabilitiesChanged.
+func (r *registry) probeJMAP(ctx context.Context, id uuid.UUID, email string, p *jmap.Provider) {
+	before := p.Capabilities()
+	probeCtx, cancel := context.WithTimeout(ctx, jmapProbeTimeout)
+	defer cancel()
+	if err := p.ProbeCapabilities(probeCtx); err != nil {
+		slog.Debug("jmap capability probe deferred", "account", email, "err", err)
+		return
+	}
+	if p.Capabilities() != before && r.onCapabilitiesChanged != nil {
+		r.onCapabilitiesChanged(id)
 	}
 }

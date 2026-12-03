@@ -21,6 +21,7 @@ import (
 	"github.com/arqueon/dux-mail/core/ent/contact"
 	"github.com/arqueon/dux-mail/core/ent/message"
 	"github.com/arqueon/dux-mail/core/ent/thread"
+	"github.com/arqueon/dux-mail/core/internal/provider"
 )
 
 // entry is an aggregation bucket during mail indexing.
@@ -172,6 +173,27 @@ func FetchGoogle(ctx context.Context, db *ent.Client, accountID uuid.UUID, hc *h
 	return nil
 }
 
+// FetchFromProvider pulls contacts from any provider implementing
+// provider.ContactsFetcher (such as JMAP Contacts RFC 9610) into rows tagged
+// with the given source.
+func FetchFromProvider(ctx context.Context, db *ent.Client, accountID uuid.UUID, fetcher provider.ContactsFetcher, source contact.Source) error {
+	entries, err := fetcher.FetchContacts(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, e := range entries {
+		email := strings.ToLower(strings.TrimSpace(e.Email))
+		if email == "" || !strings.Contains(email, "@") {
+			continue
+		}
+		if err := upsertContact(ctx, db, accountID, email, strings.TrimSpace(e.Name), source, 5, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func classifyPeopleErr(err error) error {
 	var gerr *googleapi.Error
 	if ok := asGoogleErr(err, &gerr); ok && (gerr.Code == 403 || gerr.Code == 401) {
@@ -239,10 +261,11 @@ func Search(ctx context.Context, db *ent.Client, accountID *uuid.UUID, query str
 			order = append(order, r.Email)
 		}
 		m.weight += r.Weight
-		if r.Name != "" && (m.Name == "" || r.Source == contact.SourceGoogle) {
+		isAddressBook := r.Source == contact.SourceGoogle || r.Source == contact.SourceJmap
+		if r.Name != "" && (m.Name == "" || isAddressBook) {
 			m.Name = r.Name
 		}
-		if m.Source == "" || r.Source == contact.SourceGoogle {
+		if m.Source == "" || isAddressBook {
 			m.Source = string(r.Source)
 		}
 	}

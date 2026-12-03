@@ -18,7 +18,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	gosync "sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,12 +29,23 @@ import (
 	"github.com/arqueon/dux-mail/core/ent/account"
 	"github.com/arqueon/dux-mail/core/errdefs"
 	"github.com/arqueon/dux-mail/core/internal/bus"
+	"github.com/arqueon/dux-mail/core/internal/provider"
 	"github.com/arqueon/dux-mail/core/internal/settings"
 )
 
 // DefaultPollInterval between provider syncs, overridable per account via
 // Account.config["pollSeconds"].
 const DefaultPollInterval = 60 * time.Second
+
+// DefaultPushFallbackInterval is the safety-net poll interval used while an
+// account's real-time push stream (CapPush + provider.Pusher) is live.
+const DefaultPushFallbackInterval = 15 * time.Minute
+
+// DefaultPushOnlyFallbackInterval is the minimal safety-net poll interval used
+// when every configured account is push-capable (e.g. JMAP-only setups).
+const DefaultPushOnlyFallbackInterval = 30 * time.Minute
+
+const defaultPushCoalesce = 250 * time.Millisecond
 
 // Engine wires, per active account, a poll loop (provider.Sync →
 // Reconciler.Apply → cursor persistence) and an op-queue Executor.
@@ -54,6 +67,12 @@ type Engine struct {
 	// IsIdle, when set before Run, reports whether the user has been inactive
 	// so background polling can slow down cleanly between interactive checks.
 	IsIdle func() bool
+
+	// Optional overrides for tests (zero uses DefaultPushFallbackInterval /
+	// DefaultPushOnlyFallbackInterval / defaultPushCoalesce).
+	pushFallbackInterval     time.Duration
+	pushOnlyFallbackInterval time.Duration
+	pushCoalesce             time.Duration
 }
 
 func NewEngine(db *ent.Client, b *bus.Bus, q *Queue, reg Registry, sched *Scheduler, set *settings.Store) *Engine {
@@ -72,12 +91,20 @@ func (e *Engine) Run(ctx context.Context) error {
 		return err
 	}
 
+	allPush := len(accts) > 0
+	for _, a := range accts {
+		if _, ok := e.pusherFor(a.ID); !ok {
+			allPush = false
+			break
+		}
+	}
+
 	var wg gosync.WaitGroup
 	for _, a := range accts {
 		wg.Add(1)
 		go func(a *ent.Account) {
 			defer wg.Done()
-			e.runAccount(ctx, a)
+			e.runAccount(ctx, a, allPush)
 		}(a)
 
 		wg.Add(1)
@@ -97,27 +124,152 @@ func (e *Engine) Run(ctx context.Context) error {
 	return nil
 }
 
-// runAccount is the poll loop for one account.
-func (e *Engine) runAccount(ctx context.Context, a *ent.Account) {
-	// First sync immediately, then on the (live) interval.
-	err := e.SyncAccount(ctx, a.ID)
-	timer := time.NewTimer(e.nextSyncDelay(a, err))
+func (e *Engine) pusherFor(accountID uuid.UUID) (provider.Pusher, bool) {
+	if e.registry == nil {
+		return nil, false
+	}
+	prov, ok := e.registry.Provider(accountID)
+	if !ok || !prov.Capabilities().Has(provider.CapPush) {
+		return nil, false
+	}
+	pusher, ok := prov.(provider.Pusher)
+	return pusher, ok
+}
+
+func (e *Engine) pushFallbackDelay(allPush bool) time.Duration {
+	if allPush {
+		if e.pushOnlyFallbackInterval > 0 {
+			return e.pushOnlyFallbackInterval
+		}
+		return DefaultPushOnlyFallbackInterval
+	}
+	if e.pushFallbackInterval > 0 {
+		return e.pushFallbackInterval
+	}
+	return DefaultPushFallbackInterval
+}
+
+func (e *Engine) pushCoalesceWindow() time.Duration {
+	if e.pushCoalesce > 0 {
+		return e.pushCoalesce
+	}
+	return defaultPushCoalesce
+}
+
+// runAccount is the sync loop for one account. When the provider implements
+// provider.Pusher (and declares CapPush), it runs a real-time push watcher
+// and stretches fallback polling while connected; otherwise it polls on the
+// regular cadence.
+func (e *Engine) runAccount(ctx context.Context, a *ent.Account, allPush bool) {
+	// First sync immediately, then on push wakeups or the fallback interval.
+	lastErr := e.SyncAccount(ctx, a.ID)
+
+	pusher, hasPush := e.pusherFor(a.ID)
+	if !hasPush {
+		timer := time.NewTimer(e.nextSyncDelay(a, lastErr))
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				lastErr = e.SyncAccount(ctx, a.ID)
+				timer.Reset(e.nextSyncDelay(a, lastErr))
+			}
+		}
+	}
+
+	var pushLive atomic.Bool
+	wake := make(chan struct{}, 1)
+	liveChanged := make(chan bool, 1)
+
+	onChange := func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	onConnected := func(live bool) {
+		if pushLive.Swap(live) == live {
+			return
+		}
+		select {
+		case <-liveChanged:
+		default:
+		}
+		select {
+		case liveChanged <- live:
+		default:
+		}
+	}
+
+	var watchWG gosync.WaitGroup
+	watchWG.Add(1)
+	go func() {
+		defer watchWG.Done()
+		defer onConnected(false)
+		if err := pusher.Watch(ctx, onChange, onConnected); err != nil && ctx.Err() == nil {
+			slog.Warn("push watcher stopped; falling back to polling", "account", a.Email, "err", err)
+		}
+	}()
+	defer watchWG.Wait()
+
+	delayFor := func(err error) time.Duration {
+		return e.nextSyncDelayWithPush(a, err, pushLive.Load(), allPush)
+	}
+
+	timer := time.NewTimer(delayFor(lastErr))
 	defer timer.Stop()
+
+	resetTimer := func(d time.Duration) {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(d)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case live := <-liveChanged:
+			slog.Debug("push connection state changed", "account", a.Email, "live", live, "allPush", allPush)
+			resetTimer(delayFor(lastErr))
+		case <-wake:
+			// Coalesce bursty push notifications into one incremental sync.
+			coalesce := time.NewTimer(e.pushCoalesceWindow())
+			select {
+			case <-ctx.Done():
+				coalesce.Stop()
+				return
+			case <-coalesce.C:
+			}
+			select {
+			case <-wake:
+			default:
+			}
+			lastErr = e.SyncAccount(ctx, a.ID)
+			resetTimer(delayFor(lastErr))
 		case <-timer.C:
-			err := e.SyncAccount(ctx, a.ID)
-			// Re-read each tick so a settings change takes effect within
-			// one cycle without restarting the engine.
-			timer.Reset(e.nextSyncDelay(a, err))
+			lastErr = e.SyncAccount(ctx, a.ID)
+			resetTimer(delayFor(lastErr))
 		}
 	}
 }
 
 func (e *Engine) nextSyncDelay(a *ent.Account, err error) time.Duration {
 	return max(e.accountInterval(a), errdefs.RetryAfter(err))
+}
+
+func (e *Engine) nextSyncDelayWithPush(a *ent.Account, err error, pushLive, allPush bool) time.Duration {
+	base := e.nextSyncDelay(a, err)
+	if !pushLive {
+		return base
+	}
+	return max(base, e.pushFallbackDelay(allPush))
 }
 
 // SyncAll visits every account even if one is deferred or fails. Successful

@@ -39,8 +39,8 @@ Modern email clients distract you with tracking pixels, remote scripts, and heav
 ## ✨ Features at a Glance
 
 ### 🚀 Local-First Sync & Full-History Search
-*   **Official Gmail API, Microsoft Graph API & Generic IMAP/SMTP:** First-class OAuth 2.0 PKCE desktop flows for Google and Outlook/Microsoft 365, plus IMAP/SMTP with STARTTLS/TLS.
-*   **Server-Side Full-History Search (`SearchRemote`):** Query local FTS5 cache instantly or search full remote history across **Gmail**, **Microsoft Graph**, and **IMAP** (`dmail mcp` `search_remote` or in-app history search).
+*   **Official Gmail API, Microsoft Graph API, JMAP & Generic IMAP/SMTP:** First-class OAuth 2.0 PKCE desktop flows for Google and Outlook/Microsoft 365, native JMAP for Stalwart, Fastmail and other JMAP servers (push, labels, synced drafts, identities), plus IMAP/SMTP with STARTTLS/TLS.
+*   **Server-Side Full-History Search (`SearchRemote`):** Query local FTS5 cache instantly or search full remote history across **Gmail**, **Microsoft Graph**, **JMAP**, and **IMAP** (`dmail mcp` `search_remote` or in-app history search).
 *   **Optimistic Operation Queue & Thread Freezing:** Actions apply locally at once; threads with pending operations stay frozen during sync so remote state never clobbers in-flight edits.
 
 ### ✍️ Rich Markdown & HTML Drafts and Sending
@@ -224,6 +224,7 @@ Public source and AUR builds intentionally ship **without** pre-embedded Google/
 
 *   **Gmail**: Uses two separate free Desktop OAuth clients when you use both surfaces: **Client 1 (human desktop mail)** leaves *"Use this client for an AI-powered agent"* unchecked — open Dux Mail → Add account → Gmail → follow the guided setup (or run `dmail account setup google --client-json client_secret.json` + `dmail account add google`), requesting only `gmail.modify`, `gmail.send`, `contacts.readonly`, and `contacts.other.readonly` (never `mail.google.com`). **Client 2 (`dmail mcp` AI agents)** requires a second Desktop client with *"Use this client for an AI-powered agent"* checked (`dmail mcp auth guide`, configured via `dmail mcp auth setup` + `dmail mcp auth login`). See [docs/gmail-setup.md](docs/gmail-setup.md) and [docs/gmail-mcp-setup.md](docs/gmail-mcp-setup.md).
 *   **Microsoft / Outlook 365**: Choose Add account → Outlook / Microsoft 365 → paste your public Desktop Application (client) ID once (or `dmail account setup microsoft --client-id <azure-client-uuid>` + `dmail account add microsoft`). Uses Microsoft Graph OAuth 2.0 PKCE (`Mail.ReadWrite`, `Mail.Send`, `User.Read`, `offline_access`) with no stored password or client secret.
+*   **JMAP**: Stalwart, Fastmail, or any JMAP server, with a password, API token, or OAuth (`dmail account add jmap`). Self-hosted servers with a private CA are supported. See [docs/jmap-setup.md](docs/jmap-setup.md).
 *   **Generic IMAP + SMTP**: Fastmail, iCloud, Yahoo, Proton Mail Bridge, or custom IMAP/SMTP servers (`dmail account add imap`), storing credentials in your system keyring.
 
 ---
@@ -233,6 +234,7 @@ Public source and AUR builds intentionally ship **without** pre-embedded Google/
 *   [Architecture & sync invariants](docs/architecture.md)
 *   [Gmail OAuth setup guide](docs/gmail-setup.md) & [quota pacing](docs/gmail-sync-limits.md)
 *   [Official Gmail MCP setup (dual OAuth client)](docs/gmail-mcp-setup.md)
+*   [JMAP accounts (Stalwart, Fastmail, self-hosted)](docs/jmap-setup.md)
 *   [Local FTS5 & remote search](docs/search.md)
 *   [Dux Shell / DMS bar companion guide](dms-plugin/README.md)
 

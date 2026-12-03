@@ -30,6 +30,7 @@ const (
 	KeyAgentOAuthClient = "oauth-agent-client" // JSON {clientId, clientSecret} for AI-agent OAuth app
 	KeyIMAPPassword     = "imap-password"      // password or app-password
 	KeySMTPPassword     = "smtp-password"      // only if different from IMAP
+	KeyJMAPSecret       = "jmap-secret"        // JMAP password, app-password, or bearer token
 )
 
 var (

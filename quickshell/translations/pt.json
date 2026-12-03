@@ -77,7 +77,9 @@
     "Outlook / Microsoft 365": "Outlook / Microsoft 365",
     "Microsoft Graph: full triage and secure OAuth sign-in; no mailbox password is stored.": "Microsoft Graph: triagem completa e login OAuth seguro; nenhuma senha da caixa postal é armazenada.",
     "Other provider (IMAP)": "Outro provedor (IMAP)",
-    "iCloud, Yahoo, Fastmail, Proton Bridge or your own server via IMAP and SMTP.": "iCloud, Yahoo, Fastmail, Proton Bridge ou seu próprio servidor via IMAP e SMTP."
+    "iCloud, Yahoo, Fastmail, Proton Bridge or your own server via IMAP and SMTP.": "iCloud, Yahoo, Fastmail, Proton Bridge ou seu próprio servidor via IMAP e SMTP.",
+    "JMAP (Stalwart, Fastmail, …)": "JMAP (Stalwart, Fastmail, …)",
+    "Modern open protocol: incremental sync, threads, triage and sending without IMAP/SMTP.": "Protocolo aberto moderno: sincronização incremental, conversas, triagem e envio sem IMAP/SMTP."
   },
   "account wizard": {
     "Choose your mail provider": "Escolha seu provedor de e-mail",
@@ -96,9 +98,15 @@
     "Enter existing credentials": "Informar credenciais existentes",
     "Import client_secret.json": "Importar client_secret.json",
     "IMAP account": "Conta IMAP",
+    "JMAP account": "Conta JMAP",
     "Pick your provider or configure a custom server. The connection is tested before anything is saved; the password goes to your system keyring.": "Escolha seu provedor ou configure um servidor próprio. A conexão é testada antes de salvar qualquer coisa; a senha vai para o chaveiro do sistema.",
+    "Pick a server preset or enter your JMAP server URL (e.g. https://mail.example.com). Discovery via /.well-known/jmap runs automatically; credentials stay in your system keyring.": "Escolha uma predefinição ou informe a URL do servidor JMAP (ex.: https://mail.example.com). A descoberta via /.well-known/jmap é automática; as credenciais ficam no chaveiro do sistema.",
     "Email address": "Endereço de e-mail",
     "Password (or app password)": "Senha (ou senha de app)",
+    "API or bearer token": "Token de API ou bearer",
+    "JMAP server URL (e.g. https://mail.example.com)": "URL do servidor JMAP (ex.: https://mail.example.com)",
+    "Username (optional if same as email)": "Usuário (opcional se for igual ao e-mail)",
+    "Webmail URL (optional)": "URL do webmail (opcional)",
     "IMAP server": "Servidor IMAP",
     "Port": "Porta",
     "SMTP server (for sending and replies)": "Servidor SMTP (para envios e respostas)",
@@ -190,7 +198,17 @@
     "Trashing also marks read": "Enviar para a lixeira também marca como lida",
     "Starring moves the thread back to the inbox": "Dar estrela devolve a conversa para a caixa de entrada",
     "How often each account is polled for new mail. Shorter is snappier; all options stay well within provider rate limits.": "De quanto em quanto tempo cada conta é consultada em busca de e-mails novos. Mais curto é mais ágil; todas as opções ficam bem dentro dos limites do provedor.",
-    "Labels belong to each account. Labels marked “Always sync” stay in sync with the provider on every sync.": "Os marcadores pertencem a cada conta. Os marcados com “Sempre sincronizar” permanecem sincronizados com o provedor a cada sincronização."
+    "Labels belong to each account. Labels marked “Always sync” stay in sync with the provider on every sync.": "Os marcadores pertencem a cada conta. Os marcados com “Sempre sincronizar” permanecem sincronizados com o provedor a cada sincronização.",
+    "Push transport": "Transporte push",
+    "Automatic": "Automático",
+    "Initial sync limit per mailbox (default 200)": "Limite de sincronização inicial por caixa (padrão 200)",
+    "Mailbox overrides: leave a field empty to detect the mailbox by its server role.": "Caixas personalizadas: deixe um campo em branco para detectar a caixa pela função no servidor.",
+    "Inbox mailbox ID": "ID da caixa de entrada",
+    "Archive mailbox ID": "ID da caixa de arquivo",
+    "Trash mailbox ID": "ID da caixa de lixeira",
+    "Junk mailbox ID": "ID da caixa de spam",
+    "Sent mailbox ID": "ID da caixa de enviados",
+    "Drafts mailbox ID": "ID da caixa de rascunhos"
   },
   "compose": {
     "New message": "Nova mensagem",
@@ -416,6 +434,14 @@
     "IPC capabilities": "Capacidades IPC",
     "License & credits": "Licença e créditos",
     "Dux Mail is free software licensed under GPL-3.0-or-later. Parts of the Quickshell UI and widgets are adapted from Dux Calendar (MIT License, Avenge Media LLC). Bundled fonts keep their respective licenses (Inter and Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).": "Dux Mail é software livre licenciado sob a GPL-3.0-or-later. Partes da interface Quickshell e dos widgets são adaptadas do Dux Calendar (licença MIT, Avenge Media LLC). As fontes incluídas mantêm suas respectivas licenças (Inter e Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).",
-    "View GPL-3.0 license": "Ver licença GPL-3.0"
+    "View GPL-3.0 license": "Ver licença GPL-3.0",
+    "OAuth Client ID": "ID de cliente OAuth",
+    "OAuth Client Secret (optional)": "Segredo de cliente OAuth (opcional)",
+    "Insert server signature": "Inserir assinatura do servidor",
+    "Username (optional, leave empty to keep)": "Usuário (opcional, deixe em branco para manter)",
+    "New API or bearer token": "Novo token de API ou bearer",
+    "New password (or app password)": "Nova senha (ou senha de aplicativo)",
+    "Update": "Atualizar",
+    "Custom CA certificate PEM path (optional, LAN TLS)": "Caminho do certificado CA PEM personalizado (opcional, TLS em LAN)"
   }
 }
