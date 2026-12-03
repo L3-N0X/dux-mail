@@ -310,6 +310,14 @@ func (s *Store) MergeRemote(accountID string, remote []provider.DraftItem) {
 		if snippet == "" {
 			snippet = makeSnippet(body)
 		}
+		// Keep the locally chosen identity unless the server copy was
+		// re-addressed from another sender in a different client. A
+		// wildcard (*@domain) identity can't be compared with the concrete
+		// address the server copy carries, so it is always kept.
+		from, identityID := prev.From, prev.IdentityID
+		if r.From != "" && !strings.EqualFold(r.From, prev.From) && !strings.HasPrefix(prev.From, "*@") {
+			from, identityID = r.From, ""
+		}
 		s.items[localID] = models.DraftView{
 			ID:                localID,
 			AccountID:         accountID,
@@ -318,6 +326,8 @@ func (s *Store) MergeRemote(accountID string, remote []provider.DraftItem) {
 			ProviderThreadID:  r.ProviderThreadID,
 			ThreadID:          prev.ThreadID,
 			InReplyTo:         r.InReplyTo,
+			From:              from,
+			IdentityID:        identityID,
 			To:                r.To,
 			Cc:                r.Cc,
 			Bcc:               r.Bcc,

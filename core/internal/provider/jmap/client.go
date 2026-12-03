@@ -3,6 +3,8 @@ package jmap
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,17 +21,27 @@ import (
 	"github.com/arqueon/dux-mail/core/internal/accounts"
 )
 
+const websocketCapURI gojmap.URI = "urn:ietf:params:jmap:websocket"
+
+// WebSocketCapability represents the RFC 8887 session capability object.
+type WebSocketCapability struct {
+	URL          string `json:"url"`
+	SupportsPush bool   `json:"supportsPush"`
+}
+
 // Client wraps go-jmap wire types with context-aware session discovery,
 // RFC 7807 / RFC 8620 error decoding, and authenticated blob upload/download.
 // Safe for concurrent use across the sync loop and pending-op executor.
 type Client struct {
-	cfg        accounts.JMAPConfig
-	secret     string
-	httpClient *http.Client
+	cfg            accounts.JMAPConfig
+	secret         string
+	httpClient     *http.Client
+	authHeaderFunc func(ctx context.Context) (string, error)
 
 	mu        gosync.Mutex
 	session   *gojmap.Session
 	accountID gojmap.ID
+	onSession func(sess *gojmap.Session, acctID gojmap.ID)
 }
 
 // NewClient creates a JMAP client using the given config and secret.
@@ -114,7 +126,11 @@ func (c *Client) refreshSession(ctx context.Context) (*gojmap.Session, gojmap.ID
 	c.mu.Lock()
 	c.session = sess
 	c.accountID = acctID
+	cb := c.onSession
 	c.mu.Unlock()
+	if cb != nil {
+		cb(sess, acctID)
+	}
 	return sess, acctID, nil
 }
 
@@ -124,14 +140,87 @@ func (c *Client) AccountID(ctx context.Context) (gojmap.ID, error) {
 	return acctID, err
 }
 
-// HasSubmission reports whether the JMAP server advertises urn:ietf:params:jmap:submission.
+// ContactsAccountID returns the JMAP accountId advertising
+// urn:ietf:params:jmap:contacts (RFC 9610), or "" if the server does not
+// support JMAP Contacts.
+func (c *Client) ContactsAccountID(ctx context.Context) (gojmap.ID, error) {
+	sess, mailAcctID, err := c.ensureSession(ctx)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := sess.RawCapabilities[jmapmail.ContactsURI]; !ok {
+		return "", nil
+	}
+	if id := sess.PrimaryAccounts[jmapmail.ContactsURI]; id != "" {
+		return id, nil
+	}
+	if acct, ok := sess.Accounts[mailAcctID]; ok {
+		if _, hasCap := acct.RawCapabilities[jmapmail.ContactsURI]; hasCap {
+			return mailAcctID, nil
+		}
+	}
+	for id, acct := range sess.Accounts {
+		if _, hasCap := acct.RawCapabilities[jmapmail.ContactsURI]; hasCap {
+			return id, nil
+		}
+	}
+	return mailAcctID, nil
+}
+
+// HasSubmission reports whether the JMAP server and resolved account advertise
+// urn:ietf:params:jmap:submission (and the account is not read-only).
 func (c *Client) HasSubmission(ctx context.Context) (bool, error) {
-	sess, _, err := c.ensureSession(ctx)
+	sess, acctID, err := c.ensureSession(ctx)
 	if err != nil {
 		return false, err
 	}
-	_, ok := sess.RawCapabilities[emailsubmission.URI]
-	return ok, nil
+	return sessionHasSubmission(sess, acctID), nil
+}
+
+func sessionHasSubmission(sess *gojmap.Session, acctID gojmap.ID) bool {
+	if sess == nil {
+		return false
+	}
+	if _, ok := sess.RawCapabilities[emailsubmission.URI]; !ok {
+		return false
+	}
+	if acct, ok := sess.Accounts[acctID]; ok {
+		if acct.IsReadOnly {
+			return false
+		}
+		if len(acct.RawCapabilities) > 0 {
+			_, ok = acct.RawCapabilities[emailsubmission.URI]
+			return ok
+		}
+	}
+	return true
+}
+
+func sessionIsReadOnly(sess *gojmap.Session, acctID gojmap.ID) bool {
+	if sess == nil {
+		return false
+	}
+	if acct, ok := sess.Accounts[acctID]; ok {
+		return acct.IsReadOnly
+	}
+	return false
+}
+
+// MailCapability returns the decoded urn:ietf:params:jmap:mail account
+// capability for the resolved mail account (or nil if absent).
+func (c *Client) MailCapability(ctx context.Context) (*jmapmail.Mail, error) {
+	sess, acctID, err := c.ensureSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	acct, ok := sess.Accounts[acctID]
+	if !ok {
+		return nil, nil
+	}
+	if capVal, ok := acct.Capabilities[jmapmail.URI].(*jmapmail.Mail); ok {
+		return capVal, nil
+	}
+	return nil, nil
 }
 
 // EventSourceInfo returns the session's EventSource URL template and primary
@@ -151,6 +240,60 @@ func (c *Client) EventSourceInfo(ctx context.Context, refresh bool) (string, goj
 		return "", "", err
 	}
 	return strings.TrimSpace(sess.EventSourceURL), acctID, nil
+}
+
+// PushEndpoints returns both the EventSource URL template and any RFC 8887
+// WebSocket push URL advertised by the session, along with the accountId.
+func (c *Client) PushEndpoints(ctx context.Context, refresh bool) (eventSourceURL string, wsURL string, acctID gojmap.ID, err error) {
+	var sess *gojmap.Session
+	if refresh {
+		sess, acctID, err = c.refreshSession(ctx)
+	} else {
+		sess, acctID, err = c.ensureSession(ctx)
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	eventSourceURL = strings.TrimSpace(sess.EventSourceURL)
+	if raw, ok := sess.RawCapabilities[websocketCapURI]; ok && len(raw) > 0 {
+		var wsCap WebSocketCapability
+		if json.Unmarshal(raw, &wsCap) == nil && wsCap.SupportsPush && strings.TrimSpace(wsCap.URL) != "" {
+			wsURL = strings.TrimSpace(wsCap.URL)
+		}
+	}
+	return eventSourceURL, wsURL, acctID, nil
+}
+
+// AuthHeader returns the HTTP Authorization header value for authenticating
+// out-of-band transports such as JMAP over WebSocket (RFC 8887).
+func (c *Client) AuthHeader(ctx context.Context) (string, error) {
+	if c.authHeaderFunc != nil {
+		return c.authHeaderFunc(ctx)
+	}
+	switch c.cfg.AuthMethod {
+	case accounts.JMAPAuthBearer:
+		if c.secret != "" {
+			return "Bearer " + c.secret, nil
+		}
+	case accounts.JMAPAuthBasic, "":
+		if c.secret != "" {
+			cred := base64.StdEncoding.EncodeToString([]byte(c.cfg.Username + ":" + c.secret))
+			return "Basic " + cred, nil
+		}
+	}
+	return "", nil
+}
+
+// TLSConfigForHost returns a TLS config consistent with this client's HTTP
+// transport, including any user-configured LAN CA certificate.
+func (c *Client) TLSConfigForHost(host string) *tls.Config {
+	if tlsCfg, err := accounts.BuildJMAPTLSConfig(host, c.cfg.CACertPath); err == nil {
+		return tlsCfg
+	}
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		InsecureSkipVerify: accounts.IsLoopbackHost(host),
+	}
 }
 
 // StreamClient returns a shallow copy of the authenticated HTTP client with

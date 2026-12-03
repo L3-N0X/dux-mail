@@ -142,3 +142,46 @@ func TestMergeRemotePreservesAttachmentIDsAndLocalPath(t *testing.T) {
 		t.Fatalf("(c) expected local Path preserved alongside remote IDs, got %+v", gotLocal.Attachments)
 	}
 }
+
+// A remote merge keeps the sending identity chosen locally, adopts a sender
+// changed in another client, and never drops a wildcard identity whose
+// server copy necessarily carries a concrete address.
+func TestMergeRemoteKeepsChosenSender(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "drafts.json"))
+	mk := func(providerID, from, identityID string) string {
+		d, err := store.Save(models.DraftView{
+			AccountID:       "acct-1",
+			ProviderDraftID: providerID,
+			From:            from,
+			IdentityID:      identityID,
+			Subject:         providerID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+	same := mk("d-same", "support@example.com", "ident-work")
+	changed := mk("d-changed", "support@example.com", "ident-work")
+	wild := mk("d-wild", "*@alias.example.com", "ident-wild")
+
+	store.MergeRemote("acct-1", []provider.DraftItem{
+		{ProviderDraftID: "d-same", From: "Support@Example.com", Subject: "d-same"},
+		{ProviderDraftID: "d-changed", From: "alice@example.com", Subject: "d-changed"},
+		{ProviderDraftID: "d-wild", From: "alice@example.com", Subject: "d-wild"},
+	})
+
+	check := func(id, wantFrom, wantIdentity string) {
+		t.Helper()
+		d, ok := store.Get(id)
+		if !ok {
+			t.Fatalf("draft %s missing after merge", id)
+		}
+		if d.From != wantFrom || d.IdentityID != wantIdentity {
+			t.Fatalf("draft %s sender = %q/%q, want %q/%q", id, d.From, d.IdentityID, wantFrom, wantIdentity)
+		}
+	}
+	check(same, "support@example.com", "ident-work")
+	check(changed, "alice@example.com", "")
+	check(wild, "*@alias.example.com", "ident-wild")
+}

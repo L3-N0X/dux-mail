@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/oauth2"
 	"golang.org/x/term"
 
 	"github.com/arqueon/dux-mail/core/config"
@@ -103,11 +104,23 @@ func accountCmd() *cobra.Command {
 	}
 	addJMAP.Flags().String("preset", "", "provider preset: stalwart|fastmail|custom")
 	addJMAP.Flags().String("server", "", "JMAP server URL or session endpoint (e.g. https://mail.example.com)")
-	addJMAP.Flags().String("auth", "", "authentication method: basic|bearer (default basic)")
+	addJMAP.Flags().String("auth", "", "authentication method: basic|bearer|oauth (default basic)")
 	addJMAP.Flags().String("username", "", "login username for Basic auth if different from the email")
 	addJMAP.Flags().String("account-id", "", "optional JMAP accountId override (auto-discovered by default)")
 	addJMAP.Flags().String("webmail", "", "optional webmail URL for browser links")
 	addJMAP.Flags().Bool("secret-stdin", false, "read the password or bearer token from stdin without a TTY prompt")
+	addJMAP.Flags().String("client-id", "", "OAuth 2.0 / OIDC client ID (for --auth oauth)")
+	addJMAP.Flags().String("client-secret", "", "optional OAuth 2.0 / OIDC client secret (for --auth oauth)")
+	addJMAP.Flags().StringSlice("oauth-scope", nil, "optional OAuth scopes (defaults to server discovery)")
+	addJMAP.Flags().String("push-transport", "", "push transport: auto|eventsource|websocket (default auto)")
+	addJMAP.Flags().String("ca-cert", "", "optional PEM CA certificate path to trust for private-LAN TLS servers")
+	addJMAP.Flags().Int("sync-limit", 0, "optional initial per-mailbox thread sync limit (default 200)")
+	addJMAP.Flags().String("inbox-mailbox", "", "optional JMAP mailboxId override for Inbox")
+	addJMAP.Flags().String("archive-mailbox", "", "optional JMAP mailboxId override for Archive")
+	addJMAP.Flags().String("trash-mailbox", "", "optional JMAP mailboxId override for Trash")
+	addJMAP.Flags().String("junk-mailbox", "", "optional JMAP mailboxId override for Junk/Spam")
+	addJMAP.Flags().String("sent-mailbox", "", "optional JMAP mailboxId override for Sent")
+	addJMAP.Flags().String("drafts-mailbox", "", "optional JMAP mailboxId override for Drafts")
 
 	// dcal-parity subcommand groups: `dmail account setup google|microsoft`
 	// and `dmail account add google|microsoft|imap|jmap`.
@@ -181,7 +194,31 @@ func accountCmd() *cobra.Command {
 
 	addGroup.AddCommand(addGroupGoogle, addGroupMicrosoft, addGroupIMAP, addGroupJMAP)
 
-	cmd.AddCommand(setup, addGroup, addGmail, addMicrosoft, addIMAP, addJMAP, list, remove, reauth)
+	jmapConfig := &cobra.Command{
+		Use:   "jmap-config <account-id>",
+		Short: "Change an existing JMAP account's settings in place (only the flags you pass change; an empty value clears)",
+		Args:  cobra.ExactArgs(1),
+		RunE:  func(c *cobra.Command, args []string) error { return runAccountJMAPConfig(c, args[0]) },
+	}
+	jmapConfig.Flags().String("push-transport", "", "push transport: auto|eventsource|websocket")
+	jmapConfig.Flags().Int("sync-limit", 0, "initial per-mailbox thread sync limit (0 restores the default of 200)")
+	jmapConfig.Flags().String("ca-cert", "", "PEM CA certificate path to trust for private-LAN TLS servers")
+	jmapConfig.Flags().String("webmail", "", "webmail URL for browser links")
+	for _, role := range jmapRoleFlags {
+		jmapConfig.Flags().String(role+"-mailbox", "", "JMAP mailboxId override for "+role)
+	}
+
+	jmapCredentials := &cobra.Command{
+		Use:   "jmap-credentials <account-id>",
+		Short: "Replace an existing JMAP account's password or token (read from stdin; tested before saving)",
+		Args:  cobra.ExactArgs(1),
+		RunE:  func(c *cobra.Command, args []string) error { return runAccountJMAPCredentials(c, args[0]) },
+	}
+	jmapCredentials.Flags().String("auth", "", "authentication method: basic|bearer (default: keep the current one)")
+	jmapCredentials.Flags().String("username", "", "login username for Basic auth if different from the email")
+	jmapCredentials.Flags().Bool("secret-stdin", false, "read the password or bearer token from stdin without a TTY prompt")
+
+	cmd.AddCommand(setup, addGroup, addGmail, addMicrosoft, addIMAP, addJMAP, list, remove, reauth, jmapConfig, jmapCredentials)
 	return cmd
 }
 
@@ -341,6 +378,92 @@ func runAccountAddJMAP(c *cobra.Command, email string) error {
 	}
 	if v, _ := c.Flags().GetString("webmail"); v != "" {
 		cfg.WebmailURL = v
+	}
+	if v, _ := c.Flags().GetString("push-transport"); v != "" {
+		cfg.PushTransport = v
+	}
+	if v, _ := c.Flags().GetString("ca-cert"); v != "" {
+		cfg.CACertPath = v
+	}
+	if v, _ := c.Flags().GetInt("sync-limit"); v > 0 {
+		cfg.InitialMailboxLimit = v
+	}
+	if v, _ := c.Flags().GetString("inbox-mailbox"); v != "" {
+		cfg.RoleOverrides.Inbox = v
+	}
+	if v, _ := c.Flags().GetString("archive-mailbox"); v != "" {
+		cfg.RoleOverrides.Archive = v
+	}
+	if v, _ := c.Flags().GetString("trash-mailbox"); v != "" {
+		cfg.RoleOverrides.Trash = v
+	}
+	if v, _ := c.Flags().GetString("junk-mailbox"); v != "" {
+		cfg.RoleOverrides.Junk = v
+	}
+	if v, _ := c.Flags().GetString("sent-mailbox"); v != "" {
+		cfg.RoleOverrides.Sent = v
+	}
+	if v, _ := c.Flags().GetString("drafts-mailbox"); v != "" {
+		cfg.RoleOverrides.Drafts = v
+	}
+
+	if strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), accounts.JMAPAuthOAuth) {
+		clientID, _ := c.Flags().GetString("client-id")
+		clientSecret, _ := c.Flags().GetString("client-secret")
+		scopes, _ := c.Flags().GetStringSlice("oauth-scope")
+		clientID = strings.TrimSpace(clientID)
+		clientSecret = strings.TrimSpace(clientSecret)
+		if clientID == "" {
+			return fmt.Errorf("--client-id is required when using --auth oauth")
+		}
+		appCfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		norm, err := accounts.NormalizeJMAPSessionURL(cfg.SessionURL)
+		if err != nil {
+			return err
+		}
+		cfg.SessionURL = norm
+		cfg.AuthMethod = accounts.JMAPAuthOAuth
+		oauthHC, err := accounts.JMAPOAuthHTTPClient(cfg)
+		if err != nil {
+			return err
+		}
+		return withDB(func(ctx context.Context, db *ent.Client) error {
+			meta, err := oauth.DiscoverJMAPOAuth(ctx, norm, oauthHC)
+			if err != nil {
+				return err
+			}
+			ep := oauth.JMAPEndpoints(meta, scopes)
+			cfg.OAuthIssuer = meta.Issuer
+			cfg.OAuthAuthURL = ep.Endpoint.AuthURL
+			cfg.OAuthTokenURL = ep.Endpoint.TokenURL
+			cfg.OAuthScopes = ep.Scopes
+
+			fmt.Println(i18n.T("Opening the browser to authorize the account…"))
+			creds := oauth.ClientCreds{ClientID: clientID, ClientSecret: clientSecret}
+			broker := oauth.NewBrokerFor(ep, clientID, clientSecret, appCfg.OAuthBindAddr)
+			exchangeCtx := ctx
+			if oauthHC != nil {
+				exchangeCtx = context.WithValue(ctx, oauth2.HTTPClient, oauthHC)
+			}
+			tok, err := broker.Authorize(exchangeCtx)
+			if err != nil {
+				return err
+			}
+			res, err := accounts.FinishJMAPOAuth(ctx, db, cfg, email, creds, tok)
+			if err != nil {
+				return err
+			}
+			if res.Created {
+				fmt.Printf(i18n.T("Account %s added (%s).\n"), res.Email, res.AccountID)
+			} else {
+				fmt.Printf(i18n.T("Account %s re-authorized (%s).\n"), res.Email, res.AccountID)
+			}
+			notifyDaemonReload()
+			return nil
+		})
 	}
 
 	var secret string
@@ -527,6 +650,7 @@ func runAccountReauth(id string) error {
 		}
 		explicit, _ := oauth.LoadClientCreds(id)
 		allAccts, _ := db.Account.Query().All(ctx)
+		authCtx := ctx
 		var creds oauth.ClientCreds
 		var broker *oauth.Broker
 		switch acct.Type {
@@ -542,10 +666,33 @@ func runAccountReauth(id string) error {
 				return err
 			}
 			broker = oauth.NewBroker(creds.ClientID, creds.ClientSecret, cfg.OAuthBindAddr)
+		case entaccount.TypeJmap:
+			jmapCfg, jerr := accounts.JMAPConfigFromMap(acct.Config, acct.Email)
+			if jerr != nil {
+				return jerr
+			}
+			if jmapCfg.AuthMethod != accounts.JMAPAuthOAuth {
+				return fmt.Errorf("re-authentication applies to OAuth accounts only; use `dmail account jmap-credentials %s` to change a JMAP password or token", id)
+			}
+			if strings.TrimSpace(explicit.ClientID) == "" || jmapCfg.OAuthAuthURL == "" || jmapCfg.OAuthTokenURL == "" {
+				return fmt.Errorf("missing JMAP OAuth configuration for %s", acct.Email)
+			}
+			creds = explicit
+			ep := oauth.Endpoints{
+				Endpoint: oauth2.Endpoint{
+					AuthURL:  jmapCfg.OAuthAuthURL,
+					TokenURL: jmapCfg.OAuthTokenURL,
+				},
+				Scopes: jmapCfg.OAuthScopes,
+			}
+			broker = oauth.NewBrokerFor(ep, creds.ClientID, creds.ClientSecret, cfg.OAuthBindAddr)
+			if authCtx, err = accounts.WithJMAPOAuthHTTPClient(ctx, jmapCfg); err != nil {
+				return err
+			}
 		default:
-			return fmt.Errorf("re-authentication applies to OAuth accounts only; re-add the account to update an IMAP or JMAP password/token")
+			return fmt.Errorf("re-authentication applies to OAuth accounts only; re-add an IMAP account to change its password")
 		}
-		tok, err := broker.Authorize(ctx)
+		tok, err := broker.Authorize(authCtx)
 		if err != nil {
 			return err
 		}
@@ -575,4 +722,120 @@ func notifyDaemonReload() {
 	} else {
 		fmt.Println(i18n.T("(Daemon not running; changes apply when it starts.)"))
 	}
+}
+
+// jmapRoleFlags are the mailbox roles that `--<role>-mailbox` overrides.
+var jmapRoleFlags = []string{"inbox", "archive", "trash", "junk", "sent", "drafts"}
+
+func runAccountJMAPConfig(c *cobra.Command, id string) error {
+	uid, err := parseUUID(id)
+	if err != nil {
+		return fmt.Errorf("bad account id: %w", err)
+	}
+	return withDB(func(ctx context.Context, db *ent.Client) error {
+		acct, err := db.Account.Get(ctx, uid)
+		if err != nil {
+			return err
+		}
+		current, err := accounts.JMAPConfigFromMap(acct.Config, acct.Email)
+		if err != nil {
+			return err
+		}
+		flags := c.Flags()
+		var patch accounts.JMAPConfigPatch
+		if flags.Changed("push-transport") {
+			v, _ := flags.GetString("push-transport")
+			patch.PushTransport = &v
+		}
+		if flags.Changed("sync-limit") {
+			v, _ := flags.GetInt("sync-limit")
+			patch.InitialMailboxLimit = &v
+		}
+		if flags.Changed("ca-cert") {
+			v, _ := flags.GetString("ca-cert")
+			patch.CACertPath = &v
+		}
+		if flags.Changed("webmail") {
+			v, _ := flags.GetString("webmail")
+			patch.WebmailURL = &v
+		}
+		ov := current.RoleOverrides
+		rolesChanged := false
+		for _, role := range jmapRoleFlags {
+			if !flags.Changed(role + "-mailbox") {
+				continue
+			}
+			v, _ := flags.GetString(role + "-mailbox")
+			v = strings.TrimSpace(v)
+			switch role {
+			case "inbox":
+				ov.Inbox = v
+			case "archive":
+				ov.Archive = v
+			case "trash":
+				ov.Trash = v
+			case "junk":
+				ov.Junk = v
+			case "sent":
+				ov.Sent = v
+			case "drafts":
+				ov.Drafts = v
+			}
+			rolesChanged = true
+		}
+		if rolesChanged {
+			patch.RoleOverrides = &ov
+		}
+		if patch == (accounts.JMAPConfigPatch{}) {
+			return fmt.Errorf("nothing to change: pass at least one setting flag")
+		}
+		if _, err := accounts.UpdateJMAPConfig(ctx, db, uid, patch); err != nil {
+			return err
+		}
+		fmt.Printf(i18n.T("Account %s updated (%s).\n"), acct.Email, acct.ID)
+		notifyDaemonReload()
+		return nil
+	})
+}
+
+func runAccountJMAPCredentials(c *cobra.Command, id string) error {
+	uid, err := parseUUID(id)
+	if err != nil {
+		return fmt.Errorf("bad account id: %w", err)
+	}
+	authMethod, _ := c.Flags().GetString("auth")
+	username, _ := c.Flags().GetString("username")
+	var secret string
+	if stdin, _ := c.Flags().GetBool("secret-stdin"); stdin {
+		raw, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		secret = strings.TrimRight(string(raw), "\r\n")
+	} else {
+		if strings.EqualFold(strings.TrimSpace(authMethod), accounts.JMAPAuthBearer) {
+			fmt.Print(i18n.T("API or bearer token: "))
+		} else {
+			fmt.Print(i18n.T("Password (or app password): "))
+		}
+		pw, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		secret = string(pw)
+	}
+	if secret == "" {
+		return fmt.Errorf("a password or token is required")
+	}
+	return withDB(func(ctx context.Context, db *ent.Client) error {
+		fmt.Println(i18n.T("Testing the JMAP connection…"))
+		res, err := accounts.UpdateJMAPCredentials(ctx, db, uid, secret, username, authMethod)
+		if err != nil {
+			return err
+		}
+		fmt.Printf(i18n.T("Account %s updated (%s).\n"), res.Email, res.AccountID)
+		notifyDaemonReload()
+		return nil
+	})
 }

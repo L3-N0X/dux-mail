@@ -35,6 +35,11 @@ const (
 // Compile-time interface assertions.
 var (
 	_ provider.Provider          = (*Provider)(nil)
+	_ provider.DraftManager      = (*Provider)(nil)
+	_ provider.LabelManager      = (*Provider)(nil)
+	_ provider.LabelPager        = (*Provider)(nil)
+	_ provider.IdentityLister    = (*Provider)(nil)
+	_ provider.ContactsFetcher   = (*Provider)(nil)
 	_ provider.AttachmentFetcher = (*Provider)(nil)
 	_ provider.RemoteSearcher    = (*Provider)(nil)
 	_ provider.ArchivedPager     = (*Provider)(nil)
@@ -48,35 +53,51 @@ type Options struct {
 	Secret string
 	// BodyCapBytes truncates distilled plain-text bodies; <=0 uses 32 KiB.
 	BodyCapBytes int
+	// MonitoredLabels holds additional custom mailbox IDs synced alongside Inbox/Junk.
+	MonitoredLabels []string
+	// InitialMailboxLimit bounds how many threads per monitored mailbox are
+	// fetched during an initial full sync (<=0 uses Config.InitialMailboxLimit or 200).
+	InitialMailboxLimit int
 	// HTTPClient optionally overrides the HTTP transport (primarily for tests).
 	HTTPClient *http.Client
+	// AuthHeaderFunc optionally supplies a dynamic Authorization header
+	// (e.g. OAuth Bearer token) for WebSocket push connections (RFC 8887).
+	AuthHeaderFunc func(ctx context.Context) (string, error)
 }
 
 type mailboxRoles struct {
-	Inbox   gojmap.ID
-	Archive gojmap.ID
-	Trash   gojmap.ID
-	Junk    gojmap.ID
-	Sent    gojmap.ID
-	Drafts  gojmap.ID
+	Inbox     gojmap.ID
+	Archive   gojmap.ID
+	Trash     gojmap.ID
+	Junk      gojmap.ID
+	Sent      gojmap.ID
+	Drafts    gojmap.ID
+	SystemIDs map[gojmap.ID]bool
+	CustomIDs map[gojmap.ID]bool
 }
 
 // Provider implements provider.Provider for one JMAP account.
 // Safe for concurrent use by the sync loop and pending-op executor.
 type Provider struct {
-	accountID string
-	email     string
-	cfg       accounts.JMAPConfig
-	client    *Client
-	bodyCap   int
+	accountID           string
+	email               string
+	cfg                 accounts.JMAPConfig
+	client              *Client
+	bodyCap             int
+	monitoredLabels     []string
+	initialMailboxLimit int
+	syncBatchRequests   int // <=0 uses defaultSyncBatchRequests (for tests)
 
-	mbMu    gosync.Mutex
-	roles   *mailboxRoles
-	identID gojmap.ID
+	mbMu       gosync.Mutex
+	roles      *mailboxRoles
+	identities []*identity.Identity
 
 	stateMu         gosync.Mutex
 	lastEmailState  string
 	lastThreadState string
+
+	capsMu gosync.RWMutex
+	caps   provider.Capability
 
 	// Optional push tuning overrides (zero uses sensible RFC 8620 defaults).
 	pushPingSeconds int
@@ -94,27 +115,75 @@ func New(accountID, emailAddr string, opts Options) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{
-		accountID: accountID,
-		email:     emailAddr,
-		cfg:       opts.Config,
-		client:    cli,
-		bodyCap:   bodyCap,
-	}, nil
+	cli.authHeaderFunc = opts.AuthHeaderFunc
+	mailboxLimit := opts.InitialMailboxLimit
+	if mailboxLimit <= 0 {
+		mailboxLimit = opts.Config.InitialMailboxLimit
+	}
+	if mailboxLimit <= 0 {
+		mailboxLimit = defaultInitialMailboxLimit
+	}
+	p := &Provider{
+		accountID:           accountID,
+		email:               emailAddr,
+		cfg:                 opts.Config,
+		client:              cli,
+		bodyCap:             bodyCap,
+		monitoredLabels:     append([]string(nil), opts.MonitoredLabels...),
+		initialMailboxLimit: mailboxLimit,
+		caps:                computeCapabilities(opts.Config.ReadOnly, !opts.Config.NoSubmission, true),
+	}
+	cli.onSession = p.updateCapabilitiesFromSession
+	return p, nil
+}
+
+func computeCapabilities(readOnly, hasSubmission, hasPush bool) provider.Capability {
+	caps := provider.CapHistorySync
+	if hasPush {
+		caps |= provider.CapPush
+	}
+	if readOnly {
+		return caps
+	}
+	caps |= provider.CapModifyFlags |
+		provider.CapArchive |
+		provider.CapTrash |
+		provider.CapSpam |
+		provider.CapUnspam |
+		provider.CapLabels
+	if hasSubmission {
+		caps |= provider.CapSendReply | provider.CapCompose
+	}
+	return caps
+}
+
+func (p *Provider) updateCapabilitiesFromSession(sess *gojmap.Session, acctID gojmap.ID) {
+	if sess == nil {
+		return
+	}
+	readOnly := sessionIsReadOnly(sess, acctID)
+	hasSub := sessionHasSubmission(sess, acctID)
+	_, hasWS := sess.RawCapabilities["urn:ietf:params:jmap:websocket"]
+	hasPush := strings.TrimSpace(sess.EventSourceURL) != "" || hasWS
+	caps := computeCapabilities(readOnly, hasSub, hasPush)
+	p.capsMu.Lock()
+	p.caps = caps
+	p.capsMu.Unlock()
+}
+
+// ProbeCapabilities fetches the JMAP session once to populate dynamic
+// capabilities (isReadOnly, urn:ietf:params:jmap:submission, push support).
+func (p *Provider) ProbeCapabilities(ctx context.Context) error {
+	_, _, err := p.client.ensureSession(ctx)
+	return classify(err)
 }
 
 func (p *Provider) ID() string { return p.accountID }
 
 func (p *Provider) Capabilities() provider.Capability {
-	return provider.CapModifyFlags |
-		provider.CapArchive |
-		provider.CapTrash |
-		provider.CapSpam |
-		provider.CapUnspam |
-		provider.CapPush |
-		provider.CapHistorySync |
-		provider.CapSendReply |
-		provider.CapCompose
+	p.capsMu.RLock()
+	defer p.capsMu.RUnlock()
+	return p.caps
 }
 
 // WebLink returns the optional user-configured webmail URL (mailbox-level;
@@ -124,6 +193,32 @@ func (p *Provider) WebLink(_, _ string) (string, bool) {
 		return p.cfg.WebmailURL, true
 	}
 	return "", false
+}
+
+// fetchMailboxes executes Mailbox/get returning every mailbox in the account.
+func (p *Provider) fetchMailboxes(ctx context.Context) ([]*mailbox.Mailbox, error) {
+	acctID, err := p.client.AccountID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req := &gojmap.Request{}
+	callID := req.Invoke(&mailbox.Get{
+		Account:    acctID,
+		Properties: []string{"id", "name", "parentId", "role"},
+	})
+	resp, err := p.client.Do(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	inv, err := findInvocation(resp, callID, "Mailbox/get")
+	if err != nil {
+		return nil, err
+	}
+	getResp, ok := inv.Args.(*mailbox.GetResponse)
+	if !ok {
+		return nil, fmt.Errorf("jmap: unexpected Mailbox/get response type %T", inv.Args)
+	}
+	return getResp.List, nil
 }
 
 // resolveMailboxes fetches and caches special-use mailbox IDs via Mailbox/get.
@@ -136,32 +231,28 @@ func (p *Provider) resolveMailboxes(ctx context.Context, forceRefresh bool) (mai
 	}
 	p.mbMu.Unlock()
 
-	acctID, err := p.client.AccountID(ctx)
+	list, err := p.fetchMailboxes(ctx)
 	if err != nil {
 		return mailboxRoles{}, err
 	}
 
-	req := &gojmap.Request{}
-	callID := req.Invoke(&mailbox.Get{
-		Account:    acctID,
-		Properties: []string{"id", "name", "role"},
-	})
-	resp, err := p.client.Do(ctx, req)
-	if err != nil {
-		return mailboxRoles{}, err
-	}
-	inv, err := findInvocation(resp, callID, "Mailbox/get")
-	if err != nil {
-		return mailboxRoles{}, err
-	}
-	getResp, ok := inv.Args.(*mailbox.GetResponse)
-	if !ok {
-		return mailboxRoles{}, fmt.Errorf("jmap: unexpected Mailbox/get response type %T", inv.Args)
-	}
+	r := classifyMailboxes(list, p.cfg.RoleOverrides)
+	p.mbMu.Lock()
+	p.roles = &r
+	p.mbMu.Unlock()
+	return r, nil
+}
 
-	var r mailboxRoles
+func classifyMailboxes(list []*mailbox.Mailbox, overrides accounts.JMAPRoleOverrides) mailboxRoles {
+	r := mailboxRoles{
+		SystemIDs: map[gojmap.ID]bool{},
+		CustomIDs: map[gojmap.ID]bool{},
+	}
 	// First pass: authoritative RFC 8621 roles.
-	for _, mb := range getResp.List {
+	for _, mb := range list {
+		if mb == nil {
+			continue
+		}
 		switch mb.Role {
 		case mailbox.RoleInbox:
 			r.Inbox = mb.ID
@@ -176,9 +267,15 @@ func (p *Provider) resolveMailboxes(ctx context.Context, forceRefresh bool) (mai
 		case mailbox.RoleDrafts:
 			r.Drafts = mb.ID
 		}
+		if isSystemMailboxRole(mb.Role) {
+			r.SystemIDs[mb.ID] = true
+		}
 	}
 	// Second pass: case-insensitive name fallbacks when a server omits roles.
-	for _, mb := range getResp.List {
+	for _, mb := range list {
+		if mb == nil {
+			continue
+		}
 		name := strings.ToLower(strings.TrimSpace(mb.Name))
 		switch name {
 		case "inbox":
@@ -207,11 +304,36 @@ func (p *Provider) resolveMailboxes(ctx context.Context, forceRefresh bool) (mai
 			}
 		}
 	}
-
-	p.mbMu.Lock()
-	p.roles = &r
-	p.mbMu.Unlock()
-	return r, nil
+	// Third pass: explicit per-account role overrides win over auto-detection.
+	if overrides.Inbox != "" {
+		r.Inbox = gojmap.ID(overrides.Inbox)
+	}
+	if overrides.Archive != "" {
+		r.Archive = gojmap.ID(overrides.Archive)
+	}
+	if overrides.Trash != "" {
+		r.Trash = gojmap.ID(overrides.Trash)
+	}
+	if overrides.Junk != "" {
+		r.Junk = gojmap.ID(overrides.Junk)
+	}
+	if overrides.Sent != "" {
+		r.Sent = gojmap.ID(overrides.Sent)
+	}
+	if overrides.Drafts != "" {
+		r.Drafts = gojmap.ID(overrides.Drafts)
+	}
+	for _, id := range []gojmap.ID{r.Inbox, r.Archive, r.Trash, r.Junk, r.Sent, r.Drafts} {
+		if id != "" {
+			r.SystemIDs[id] = true
+		}
+	}
+	for _, mb := range list {
+		if mb != nil && mb.ID != "" && !r.SystemIDs[mb.ID] {
+			r.CustomIDs[mb.ID] = true
+		}
+	}
+	return r
 }
 
 // ensureArchiveMailbox returns the archive mailbox ID, creating an "Archive"
@@ -601,67 +723,10 @@ func (p *Provider) Unspam(ctx context.Context, threadIDs []string) error {
 	return classify(p.applyEmailPatches(ctx, updates))
 }
 
-// resolveIdentityID finds the JMAP Identity ID matching this account's email.
-func (p *Provider) resolveIdentityID(ctx context.Context) (gojmap.ID, error) {
-	p.mbMu.Lock()
-	if p.identID != "" {
-		id := p.identID
-		p.mbMu.Unlock()
-		return id, nil
-	}
-	p.mbMu.Unlock()
-
-	acctID, err := p.client.AccountID(ctx)
-	if err != nil {
-		return "", err
-	}
-	req := &gojmap.Request{}
-	callID := req.Invoke(&identity.Get{Account: acctID})
-	resp, err := p.client.Do(ctx, req)
-	if err != nil {
-		return "", err
-	}
-	inv, err := findInvocation(resp, callID, "Identity/get")
-	if err != nil {
-		return "", err
-	}
-	getResp, ok := inv.Args.(*identity.GetResponse)
-	if !ok {
-		return "", fmt.Errorf("jmap: unexpected Identity/get response type %T", inv.Args)
-	}
-	if len(getResp.List) == 0 {
-		return "", errors.New("jmap: no sending identity configured on server")
-	}
-
-	var matched gojmap.ID
-	emailLower := strings.ToLower(strings.TrimSpace(p.email))
-	domain := ""
-	if at := strings.LastIndex(emailLower, "@"); at >= 0 {
-		domain = emailLower[at:]
-	}
-	for _, id := range getResp.List {
-		if strings.EqualFold(id.Email, emailLower) {
-			matched = id.ID
-			break
-		}
-		if matched == "" && domain != "" && strings.EqualFold(id.Email, "*"+domain) {
-			matched = id.ID
-		}
-	}
-	if matched == "" {
-		matched = getResp.List[0].ID
-	}
-
-	p.mbMu.Lock()
-	p.identID = matched
-	p.mbMu.Unlock()
-	return matched, nil
-}
-
 // submitRawMIME uploads raw RFC 5322 bytes as a blob, imports the email, and
 // submits it via EmailSubmission/set (atomically moving from Drafts to Sent
 // on success per RFC 8621 Section 7.5).
-func (p *Provider) submitRawMIME(ctx context.Context, raw []byte) error {
+func (p *Provider) submitRawMIME(ctx context.Context, raw []byte, identID gojmap.ID) error {
 	canSubmit, err := p.client.HasSubmission(ctx)
 	if err != nil {
 		return classify(err)
@@ -673,9 +738,11 @@ func (p *Provider) submitRawMIME(ctx context.Context, raw []byte) error {
 	if err != nil {
 		return classify(err)
 	}
-	identID, err := p.resolveIdentityID(ctx)
-	if err != nil {
-		return classify(err)
+	if identID == "" {
+		identID, _, err = p.resolveSendingIdentity(ctx, "", "")
+		if err != nil {
+			return classify(err)
+		}
 	}
 	acctID, err := p.client.AccountID(ctx)
 	if err != nil {
@@ -792,20 +859,28 @@ func (p *Provider) SendReply(ctx context.Context, threadID string, r provider.Re
 		return errdefs.Wrap(errdefs.KindPermanent, fmt.Errorf("jmap: original message %s not found", r.InReplyToMessageID))
 	}
 	orig := p.messageDelta(getResp.List[0], roles)
-	raw, err := mailmime.BuildReply(orig, p.email, r)
+	identID, fromAddr, err := p.resolveSendingIdentity(ctx, r.IdentityID, r.From)
+	if err != nil {
+		return classify(err)
+	}
+	raw, err := mailmime.BuildReply(orig, fromAddr, r)
 	if err != nil {
 		return errdefs.Wrap(errdefs.KindPermanent, err)
 	}
-	return p.submitRawMIME(ctx, raw)
+	return p.submitRawMIME(ctx, raw, identID)
 }
 
 // Compose builds a new RFC 5322 message via mailmime and submits it over JMAP.
 func (p *Provider) Compose(ctx context.Context, m provider.ComposeDraft) error {
-	raw, err := mailmime.BuildCompose(p.email, m)
+	identID, fromAddr, err := p.resolveSendingIdentity(ctx, m.IdentityID, m.From)
+	if err != nil {
+		return classify(err)
+	}
+	raw, err := mailmime.BuildCompose(fromAddr, m)
 	if err != nil {
 		return errdefs.Wrap(errdefs.KindPermanent, err)
 	}
-	return p.submitRawMIME(ctx, raw)
+	return p.submitRawMIME(ctx, raw, identID)
 }
 
 // FetchAttachment downloads an attachment blob by blobId (stored as
@@ -854,31 +929,6 @@ func (p *Provider) FetchAttachment(ctx context.Context, messageID, attachmentID,
 	}
 	raw, err := p.client.DownloadBlob(ctx, blobID, filename, mimeType)
 	return raw, classify(err)
-}
-
-// SearchRemote implements provider.RemoteSearcher via JMAP Email/query text filter.
-func (p *Provider) SearchRemote(ctx context.Context, query string, limit int) (provider.Changes, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return provider.Changes{Backfill: true}, nil
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	roles, err := p.resolveMailboxes(ctx, false)
-	if err != nil {
-		return provider.Changes{}, classify(err)
-	}
-	threadIDs, _, err := p.queryThreads(ctx, &email.FilterCondition{Text: query}, 0, uint64(limit))
-	if err != nil {
-		return provider.Changes{}, classify(err)
-	}
-	unknown := provider.FilterUnknownThreads(ctx, threadIDs)
-	deltas, _, _, err := p.fetchThreads(ctx, unknown, roles)
-	if err != nil {
-		return provider.Changes{}, classify(err)
-	}
-	return provider.Changes{Backfill: true, Upserted: deltas}, nil
 }
 
 type pageCursor struct {

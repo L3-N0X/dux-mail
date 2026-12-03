@@ -103,12 +103,56 @@ Singleton {
 
     readonly property var accountPalette: ["#7287fd", "#f38ba8", "#a6e3a1", "#fab387", "#cba6f7", "#94e2d5", "#f9e2af", "#89dceb"]
 
+    property var accountIdentities: ({})
+
+    function loadIdentities(accountId, callback) {
+        if (!accountId || accountId === "") {
+            if (callback)
+                callback([]);
+            return;
+        }
+        sendRequest("accounts.identities", { "account": accountId }, resp => {
+            const list = (!resp.error && Array.isArray(resp.result)) ? resp.result : [];
+            const next = Object.assign({}, accountIdentities);
+            next[accountId] = list;
+            accountIdentities = next;
+            if (callback)
+                callback(list);
+        });
+    }
+
     function accountColor(accountId) {
         for (let i = 0; i < accounts.length; i++) {
             if (accounts[i].id === accountId)
                 return accountPalette[i % accountPalette.length];
         }
         return accountPalette[0];
+    }
+
+    function accountHasCapability(accountId, cap) {
+        for (let i = 0; i < accounts.length; i++) {
+            if (accounts[i].id === accountId) {
+                const caps = accounts[i].capabilities;
+                if (!Array.isArray(caps))
+                    return true;
+                return caps.indexOf(cap) !== -1;
+            }
+        }
+        return false;
+    }
+
+    function composeAccounts() {
+        const out = [];
+        for (let i = 0; i < accounts.length; i++) {
+            const caps = accounts[i].capabilities;
+            if (!Array.isArray(caps) || caps.indexOf("compose") !== -1)
+                out.push(accounts[i]);
+        }
+        return out;
+    }
+
+    function anyAccountCanCompose() {
+        return composeAccounts().length > 0;
     }
 
     function accountEmail(accountId) {
@@ -1087,6 +1131,10 @@ Singleton {
                 params.htmlBody = extra.htmlBody;
             if (extra.format && extra.format !== "")
                 params.format = extra.format;
+            if (extra.from && extra.from !== "")
+                params.from = extra.from;
+            if (extra.identityId && extra.identityId !== "")
+                params.identityId = extra.identityId;
         }
         sendRequest("ops.compose", params, resp => {
             if (resp.error)
@@ -1115,6 +1163,10 @@ Singleton {
                 params.htmlBody = extra.htmlBody;
             if (extra.format && extra.format !== "")
                 params.format = extra.format;
+            if (extra.from && extra.from !== "")
+                params.from = extra.from;
+            if (extra.identityId && extra.identityId !== "")
+                params.identityId = extra.identityId;
         }
         sendRequest("ops.reply", params, resp => {
             if (resp.error)
@@ -1246,6 +1298,35 @@ Singleton {
     // storing anything. callback({accountId, email}) or {error}.
     function addJmapAccount(params, callback) {
         sendRequest("accounts.jmap.add", params, resp => callback(resp.error ? resp : resp.result));
+    }
+
+    // params: {email, sessionUrl, clientId, clientSecret, webmailUrl}.
+    // Discovers OAuth/OIDC metadata for the JMAP server and starts a PKCE
+    // loopback consent flow. callback({state, authUrl}) or {error}.
+    function startJmapOAuthFlow(params, callback) {
+        sendRequest("accounts.jmap.oauthStart", params, resp => callback(resp.error ? resp : resp.result));
+    }
+
+    // params: {id, secret, username?, authMethod?}.
+    // Validates and updates an existing JMAP account's password/token in place.
+    function updateJmapCredentials(params, callback) {
+        sendRequest("accounts.jmap.updateCredentials", params, resp => {
+            if (!resp.error)
+                refreshAccounts();
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
+    }
+
+    // params: {id, pushTransport?, initialMailboxLimit?, caCertPath?,
+    // webmailUrl?, roleOverrides?}. Omitted keys keep their current value.
+    function updateJmapConfig(params, callback) {
+        sendRequest("accounts.jmap.updateConfig", params, resp => {
+            if (!resp.error)
+                refreshAccounts();
+            if (callback)
+                callback(resp.error ? resp : resp.result);
+        });
     }
 
     // callback({state, authUrl}) or callback({error}). Pasting the whole

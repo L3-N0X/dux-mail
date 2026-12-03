@@ -198,7 +198,17 @@
     "Trashing also marks read": "Enviar para a lixeira também marca como lida",
     "Starring moves the thread back to the inbox": "Dar estrela devolve a conversa para a caixa de entrada",
     "How often each account is polled for new mail. Shorter is snappier; all options stay well within provider rate limits.": "De quanto em quanto tempo cada conta é consultada em busca de e-mails novos. Mais curto é mais ágil; todas as opções ficam bem dentro dos limites do provedor.",
-    "Labels belong to each account. Labels marked “Always sync” stay in sync with the provider on every sync.": "Os marcadores pertencem a cada conta. Os marcados com “Sempre sincronizar” permanecem sincronizados com o provedor a cada sincronização."
+    "Labels belong to each account. Labels marked “Always sync” stay in sync with the provider on every sync.": "Os marcadores pertencem a cada conta. Os marcados com “Sempre sincronizar” permanecem sincronizados com o provedor a cada sincronização.",
+    "Push transport": "Transporte push",
+    "Automatic": "Automático",
+    "Initial sync limit per mailbox (default 200)": "Limite de sincronização inicial por caixa (padrão 200)",
+    "Mailbox overrides: leave a field empty to detect the mailbox by its server role.": "Caixas personalizadas: deixe um campo em branco para detectar a caixa pela função no servidor.",
+    "Inbox mailbox ID": "ID da caixa de entrada",
+    "Archive mailbox ID": "ID da caixa de arquivo",
+    "Trash mailbox ID": "ID da caixa de lixeira",
+    "Junk mailbox ID": "ID da caixa de spam",
+    "Sent mailbox ID": "ID da caixa de enviados",
+    "Drafts mailbox ID": "ID da caixa de rascunhos"
   },
   "compose": {
     "New message": "Nova mensagem",
@@ -424,6 +434,14 @@
     "IPC capabilities": "Capacidades IPC",
     "License & credits": "Licença e créditos",
     "Dux Mail is free software licensed under GPL-3.0-or-later. Parts of the Quickshell UI and widgets are adapted from Dux Calendar (MIT License, Avenge Media LLC). Bundled fonts keep their respective licenses (Inter and Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).": "Dux Mail é software livre licenciado sob a GPL-3.0-or-later. Partes da interface Quickshell e dos widgets são adaptadas do Dux Calendar (licença MIT, Avenge Media LLC). As fontes incluídas mantêm suas respectivas licenças (Inter e Fira Code Nerd Font: OFL; Material Symbols: Apache-2.0).",
-    "View GPL-3.0 license": "Ver licença GPL-3.0"
+    "View GPL-3.0 license": "Ver licença GPL-3.0",
+    "OAuth Client ID": "ID de cliente OAuth",
+    "OAuth Client Secret (optional)": "Segredo de cliente OAuth (opcional)",
+    "Insert server signature": "Inserir assinatura do servidor",
+    "Username (optional, leave empty to keep)": "Usuário (opcional, deixe em branco para manter)",
+    "New API or bearer token": "Novo token de API ou bearer",
+    "New password (or app password)": "Nova senha (ou senha de aplicativo)",
+    "Update": "Atualizar",
+    "Custom CA certificate PEM path (optional, LAN TLS)": "Caminho do certificado CA PEM personalizado (opcional, TLS em LAN)"
   }
 }

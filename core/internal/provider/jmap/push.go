@@ -127,10 +127,10 @@ func expandEventSourceURL(tmpl, types, closeAfter string, pingSecs int) (string,
 	return u.String(), nil
 }
 
-// Watch implements provider.Pusher over JMAP EventSource (RFC 8620 Section 7.3).
-// It keeps a lightweight SSE connection open to the server, waking onChange
-// whenever Email, Thread, or Mailbox state changes for this account, and
-// reconnecting with exponential backoff on transient failures.
+// Watch implements provider.Pusher over JMAP EventSource (RFC 8620 Section 7.3)
+// and/or JMAP WebSocket (RFC 8887). It keeps a lightweight push stream open to
+// the server, waking onChange whenever Email, Thread, or Mailbox state changes
+// for this account, and reconnecting with exponential backoff on transient failures.
 func (p *Provider) Watch(ctx context.Context, onChange func(), onConnected func(live bool)) error {
 	setLive := func(live bool) {
 		if onConnected != nil {
@@ -155,13 +155,15 @@ func (p *Provider) Watch(ctx context.Context, onChange func(), onConnected func(
 	backoff := backoffBase
 	everConnected := false
 	refreshSession := false
+	preferWS := strings.EqualFold(p.cfg.PushTransport, "websocket")
+	sseRejected := false
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 
-		tmpl, acctID, err := p.client.EventSourceInfo(ctx, refreshSession)
+		tmpl, wsURL, acctID, err := p.client.PushEndpoints(ctx, refreshSession)
 		refreshSession = false
 		if err != nil {
 			setLive(false)
@@ -175,19 +177,22 @@ func (p *Provider) Watch(ctx context.Context, onChange func(), onConnected func(
 			backoff = min(backoff*2, maxPushBackoff)
 			continue
 		}
-		if tmpl == "" {
-			// Server does not advertise EventSource push; cleanly stay on polling.
+
+		useWS := false
+		switch {
+		case preferWS && wsURL != "":
+			useWS = true
+		case (tmpl == "" || sseRejected) && wsURL != "" && !strings.EqualFold(p.cfg.PushTransport, "eventsource"):
+			useWS = true
+		case tmpl == "" && wsURL == "":
+			// Server advertises neither EventSource nor WebSocket push; stay on polling.
 			setLive(false)
 			return nil
+		case tmpl == "" && wsURL != "":
+			useWS = true
 		}
 
-		streamURL, err := expandEventSourceURL(tmpl, pushEventTypes, "no", pingSecs)
-		if err != nil {
-			setLive(false)
-			return err
-		}
-
-		err = p.streamOnce(ctx, streamURL, acctID, idleTimeout, func() {
+		onOpen := func() {
 			wasConnected := everConnected
 			everConnected = true
 			backoff = backoffBase
@@ -196,7 +201,18 @@ func (p *Provider) Watch(ctx context.Context, onChange func(), onConnected func(
 				// Catch up anything missed while disconnected.
 				onChange()
 			}
-		}, onChange)
+		}
+
+		if useWS {
+			err = p.wsStreamOnce(ctx, wsURL, acctID, idleTimeout, onOpen, onChange)
+		} else {
+			streamURL, expandErr := expandEventSourceURL(tmpl, pushEventTypes, "no", pingSecs)
+			if expandErr != nil {
+				setLive(false)
+				return expandErr
+			}
+			err = p.streamOnce(ctx, streamURL, acctID, idleTimeout, onOpen, onChange)
+		}
 
 		setLive(false)
 		if ctx.Err() != nil {
@@ -209,7 +225,12 @@ func (p *Provider) Watch(ctx context.Context, onChange func(), onConnected func(
 			case http.StatusUnauthorized, http.StatusForbidden:
 				return classify(err)
 			case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-				// Server rejects EventSource despite advertising it; degrade quietly to polling.
+				if !useWS && wsURL != "" && !strings.EqualFold(p.cfg.PushTransport, "eventsource") {
+					// EventSource endpoint unavailable; fall back immediately to RFC 8887 WebSocket.
+					sseRejected = true
+					continue
+				}
+				// Server rejects push despite advertising it; degrade quietly to polling.
 				return nil
 			}
 			if wait := he.RetryAfter(); wait > backoff {
@@ -217,12 +238,35 @@ func (p *Provider) Watch(ctx context.Context, onChange func(), onConnected func(
 			}
 		}
 
-		slog.Debug("jmap push stream disconnected; reconnecting", "email", p.email, "backoff", backoff, "err", err)
+		slog.Debug("jmap push stream disconnected; reconnecting", "email", p.email, "websocket", useWS, "backoff", backoff, "err", err)
 		refreshSession = true
 		if !sleepCtx(ctx, backoff) {
 			return nil
 		}
 		backoff = min(backoff*2, maxPushBackoff)
+	}
+}
+
+func (p *Provider) handlePushPayload(payload string, acctID gojmap.ID, onChange func()) {
+	var sc gojmap.StateChange
+	if err := json.Unmarshal([]byte(payload), &sc); err != nil {
+		return
+	}
+	if sc.Type != "" && sc.Type != "StateChange" {
+		return
+	}
+	ts, ok := sc.Changed[acctID]
+	if !ok || len(ts) == 0 {
+		return
+	}
+	if ts["Mailbox"] != "" {
+		p.invalidateMailboxes()
+	}
+	if p.stateAlreadySynced(ts) {
+		return
+	}
+	if onChange != nil {
+		onChange()
 	}
 }
 
@@ -279,26 +323,7 @@ func (p *Provider) streamOnce(
 		if ev != "" && ev != "state" {
 			return
 		}
-		var sc gojmap.StateChange
-		if err := json.Unmarshal([]byte(payload), &sc); err != nil {
-			return
-		}
-		if sc.Type != "" && sc.Type != "StateChange" {
-			return
-		}
-		ts, ok := sc.Changed[acctID]
-		if !ok || len(ts) == 0 {
-			return
-		}
-		if ts["Mailbox"] != "" {
-			p.invalidateMailboxes()
-		}
-		if p.stateAlreadySynced(ts) {
-			return
-		}
-		if onChange != nil {
-			onChange()
-		}
+		p.handlePushPayload(payload, acctID, onChange)
 	}
 
 	for {

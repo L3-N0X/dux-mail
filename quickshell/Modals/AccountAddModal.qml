@@ -64,7 +64,10 @@ FloatingWindow {
     property string jmapSecret: ""
     property string jmapServer: ""
     property string jmapAuthMethod: "basic"
+    property string jmapClientId: ""
+    property string jmapClientSecret: ""
     property string jmapWebmail: ""
+    property string jmapCaCert: ""
 
     readonly property bool onOAuth: selectedProvider === "gmail" || selectedProvider === "microsoft"
     readonly property bool hasDefaultOAuthCreds: selectedProvider === "microsoft" ? DankMailService.microsoftHasDefaultCreds : DankMailService.gmailHasDefaultCreds
@@ -78,7 +81,7 @@ FloatingWindow {
     readonly property bool onOAuthIntro: onOAuth && wizardStep === 0
     readonly property bool onOAuthGuide: onOAuth && wizardStep >= 1 && wizardStep <= guideCount && guideCount > 0
     readonly property bool onOAuthCreds: onOAuth && wizardStep === credsStep
-    readonly property bool onOAuthBrowser: onOAuth && wizardStep === browserStep
+    readonly property bool onOAuthBrowser: (onOAuth && wizardStep === browserStep) || (selectedProvider === "jmap" && wizardStep === 2)
     readonly property bool onImapForm: selectedProvider === "imap" && wizardStep === 0
     readonly property bool onJmapForm: selectedProvider === "jmap" && wizardStep === 0
     readonly property bool onDone: (onOAuth && wizardStep === oauthDoneStep) || ((selectedProvider === "imap" || selectedProvider === "jmap") && wizardStep === 1)
@@ -127,7 +130,10 @@ FloatingWindow {
         jmapSecret = "";
         jmapServer = "";
         jmapAuthMethod = "basic";
+        jmapClientId = "";
+        jmapClientSecret = "";
         jmapWebmail = "";
+        jmapCaCert = "";
     }
 
     function cancelPendingFlow() {
@@ -284,13 +290,48 @@ FloatingWindow {
     function submitJmap() {
         flowError = "";
         flowInProgress = true;
+        if (jmapAuthMethod === "oauth") {
+            oauthReturnStep = 0;
+            DankMailService.startJmapOAuthFlow({
+                "email": jmapEmail.trim(),
+                "sessionUrl": jmapServer.trim(),
+                "clientId": jmapClientId.trim(),
+                "clientSecret": jmapClientSecret.trim(),
+                "webmailUrl": jmapWebmail.trim(),
+                "caCertPath": jmapCaCert.trim()
+            }, res => {
+                if (res.error) {
+                    flowError = res.error;
+                    flowInProgress = false;
+                    return;
+                }
+                pendingState = res.state;
+                pendingAuthUrl = res.authUrl;
+                wizardStep = 2;
+                Qt.openUrlExternally(res.authUrl);
+                DankMailService.completeGmailFlow(res.state, done => {
+                    flowInProgress = false;
+                    if (done.error) {
+                        flowError = done.error;
+                        wizardStep = 0;
+                        pendingState = "";
+                        return;
+                    }
+                    completedEmail = done.email || "";
+                    pendingState = "";
+                    wizardStep = 1;
+                });
+            });
+            return;
+        }
         DankMailService.addJmapAccount({
             "email": jmapEmail.trim(),
             "secret": jmapSecret,
             "sessionUrl": jmapServer.trim(),
             "authMethod": jmapAuthMethod,
             "username": jmapAuthMethod === "basic" ? jmapUsername.trim() : "",
-            "webmailUrl": jmapWebmail.trim()
+            "webmailUrl": jmapWebmail.trim(),
+            "caCertPath": jmapCaCert.trim()
         }, res => {
             flowInProgress = false;
             if (res.error) {
@@ -1158,7 +1199,7 @@ FloatingWindow {
 
                             StateLayer {
                                 stateColor: Theme.primary
-                                onClicked: modal.jmapAuthMethod = modal.jmapAuthMethod === "basic" ? "bearer" : "basic"
+                                onClicked: modal.jmapAuthMethod = modal.jmapAuthMethod === "basic" ? "bearer" : (modal.jmapAuthMethod === "bearer" ? "oauth" : "basic")
                             }
                         }
                     }
@@ -1172,6 +1213,7 @@ FloatingWindow {
                     }
 
                     DankTextField {
+                        visible: modal.jmapAuthMethod !== "oauth"
                         Layout.fillWidth: true
                         placeholderText: modal.jmapAuthMethod === "bearer"
                             ? I18n.tr("API or bearer token", "account wizard")
@@ -1182,10 +1224,34 @@ FloatingWindow {
                     }
 
                     DankTextField {
+                        visible: modal.jmapAuthMethod === "oauth"
+                        Layout.fillWidth: true
+                        placeholderText: I18n.tr("OAuth Client ID", "account wizard")
+                        text: modal.jmapClientId
+                        onTextChanged: modal.jmapClientId = text
+                    }
+
+                    DankTextField {
+                        visible: modal.jmapAuthMethod === "oauth"
+                        Layout.fillWidth: true
+                        placeholderText: I18n.tr("OAuth Client Secret (optional)", "account wizard")
+                        text: modal.jmapClientSecret
+                        echoMode: TextInput.Password
+                        onTextChanged: modal.jmapClientSecret = text
+                    }
+
+                    DankTextField {
                         Layout.fillWidth: true
                         placeholderText: I18n.tr("Webmail URL (optional)", "account wizard")
                         text: modal.jmapWebmail
                         onTextChanged: modal.jmapWebmail = text
+                    }
+
+                    DankTextField {
+                        Layout.fillWidth: true
+                        placeholderText: I18n.tr("Custom CA certificate PEM path (optional, LAN TLS)", "account wizard")
+                        text: modal.jmapCaCert
+                        onTextChanged: modal.jmapCaCert = text
                     }
 
                     StyledText {
@@ -1412,7 +1478,7 @@ FloatingWindow {
 
             StyledRect {
                 visible: modal.onJmapForm
-                readonly property bool ready: modal.jmapEmail.trim() !== "" && modal.jmapSecret !== "" && modal.jmapServer.trim() !== "" && !modal.flowInProgress
+                readonly property bool ready: !modal.flowInProgress && modal.jmapServer.trim() !== "" && (modal.jmapAuthMethod === "oauth" ? modal.jmapClientId.trim() !== "" : (modal.jmapEmail.trim() !== "" && modal.jmapSecret !== ""))
                 width: addJmapLabel.implicitWidth + Theme.spacingXL
                 height: 36
                 radius: 18
@@ -1422,7 +1488,7 @@ FloatingWindow {
                 StyledText {
                     id: addJmapLabel
                     anchors.centerIn: parent
-                    text: modal.flowInProgress ? I18n.tr("Testing connection…", "account wizard nav") : I18n.tr("Add account", "account wizard nav")
+                    text: modal.flowInProgress ? I18n.tr("Testing connection…", "account wizard nav") : (modal.jmapAuthMethod === "oauth" ? I18n.tr("Authorize", "account wizard nav") : I18n.tr("Add account", "account wizard nav"))
                     color: parent.ready ? Theme.primaryText : Theme.surfaceTextMedium
                     font.weight: Font.Medium
                 }

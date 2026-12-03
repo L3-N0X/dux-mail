@@ -85,6 +85,7 @@ type Source string
 const (
 	SourceMail   Source = "mail"
 	SourceGoogle Source = "google"
+	SourceJmap   Source = "jmap"
 )
 
 func (s Source) String() string {
@@ -94,7 +95,7 @@ func (s Source) String() string {
 // SourceValidator is a validator for the "source" field enum values. It is called by the builders before save.
 func SourceValidator(s Source) error {
 	switch s {
-	case SourceMail, SourceGoogle:
+	case SourceMail, SourceGoogle, SourceJmap:
 		return nil
 	default:
 		return fmt.Errorf("contact: invalid enum value for source field: %q", s)

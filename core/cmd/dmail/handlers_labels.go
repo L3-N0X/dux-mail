@@ -32,6 +32,12 @@ func capabilityNames(c provider.Capability) []string {
 	if c.Has(provider.CapLabels) {
 		names = append(names, "labels")
 	}
+	if c.Has(provider.CapCompose) {
+		names = append(names, "compose")
+	}
+	if c.Has(provider.CapSendReply) {
+		names = append(names, "reply")
+	}
 	return names
 }
 

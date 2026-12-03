@@ -42,8 +42,8 @@ const (
 	CapUnspam
 	// CapSpam: move threads to the spam folder.
 	CapSpam
-	// CapLabels: user labels can be listed, managed and applied to threads
-	// (see LabelManager and LabelPager). Gmail only.
+	// CapLabels: user labels/mailboxes can be listed, managed and applied to threads
+	// (see LabelManager and LabelPager).
 	CapLabels
 )
 
@@ -164,9 +164,13 @@ type ReplyDraft struct {
 	// InReplyToMessageID is the provider-native ID of the message being
 	// answered (normally the newest in the thread).
 	InReplyToMessageID string `json:"inReplyToMessageId,omitempty"`
-	Body               string `json:"body"`
-	HTMLBody           string `json:"htmlBody,omitempty"`
-	Format             string `json:"format,omitempty"`
+	// From optionally overrides the sending address/alias (e.g. JMAP identity).
+	From string `json:"from,omitempty"`
+	// IdentityID optionally selects a specific provider sending identity.
+	IdentityID string `json:"identityId,omitempty"`
+	Body       string `json:"body"`
+	HTMLBody   string `json:"htmlBody,omitempty"`
+	Format     string `json:"format,omitempty"`
 	// ReplyAll includes the original To/Cc recipients besides the sender.
 	ReplyAll    bool             `json:"replyAll,omitempty"`
 	Attachments []AttachmentFile `json:"attachments,omitempty"`
@@ -174,6 +178,10 @@ type ReplyDraft struct {
 
 // ComposeDraft is a new outgoing message: recipients, subject, body, optional HTML/format, and attachments.
 type ComposeDraft struct {
+	// From optionally overrides the sending address/alias (e.g. JMAP identity).
+	From string `json:"from,omitempty"`
+	// IdentityID optionally selects a specific provider sending identity.
+	IdentityID  string           `json:"identityId,omitempty"`
 	To          []string         `json:"to"`
 	Cc          []string         `json:"cc,omitempty"`
 	Bcc         []string         `json:"bcc,omitempty"`
@@ -184,12 +192,44 @@ type ComposeDraft struct {
 	Attachments []AttachmentFile `json:"attachments,omitempty"`
 }
 
-// DraftItem represents a draft stored locally or on a remote provider.
+// Identity describes a sending identity/alias advertised by a provider
+// (such as JMAP Identity/get), along with optional server-stored signatures.
+type Identity struct {
+	ID            string `json:"id"`
+	Name          string `json:"name,omitempty"`
+	Email         string `json:"email"`
+	TextSignature string `json:"textSignature,omitempty"`
+	HTMLSignature string `json:"htmlSignature,omitempty"`
+	IsDefault     bool   `json:"isDefault,omitempty"`
+}
+
+// IdentityLister is an optional interface implemented by providers that expose
+// multiple sending identities/aliases and server signatures.
+type IdentityLister interface {
+	ListIdentities(ctx context.Context) ([]Identity, error)
+}
+
+// ContactEntry is one address-book contact returned by a provider.
+type ContactEntry struct {
+	Name  string
+	Email string
+}
+
+// ContactsFetcher is an optional interface implemented by providers that
+// expose a remote address book (such as JMAP Contacts RFC 9610).
+type ContactsFetcher interface {
+	FetchContacts(ctx context.Context) ([]ContactEntry, error)
+}
+
+// DraftItem represents a draft stored locally or on a remote provider. From
+// is the bare sender address stored on the remote draft, when the provider
+// reports one, so the chosen alias can be restored.
 type DraftItem struct {
 	ProviderDraftID   string           `json:"providerDraftId,omitempty"`
 	ProviderMessageID string           `json:"providerMessageId,omitempty"`
 	ProviderThreadID  string           `json:"providerThreadId,omitempty"`
 	InReplyTo         string           `json:"inReplyTo,omitempty"`
+	From              string           `json:"from,omitempty"`
 	To                []string         `json:"to"`
 	Cc                []string         `json:"cc,omitempty"`
 	Bcc               []string         `json:"bcc,omitempty"`
@@ -202,11 +242,15 @@ type DraftItem struct {
 	Attachments       []AttachmentFile `json:"attachments,omitempty"`
 }
 
-// DraftSave holds parameters to create or update a remote draft.
+// DraftSave holds parameters to create or update a remote draft. From and
+// IdentityID optionally select the sending identity the draft is written
+// from, mirroring ComposeDraft; empty means the account's primary address.
 type DraftSave struct {
 	ProviderDraftID  string           `json:"providerDraftId,omitempty"`
 	ProviderThreadID string           `json:"providerThreadId,omitempty"`
 	InReplyTo        string           `json:"inReplyTo,omitempty"`
+	From             string           `json:"from,omitempty"`
+	IdentityID       string           `json:"identityId,omitempty"`
 	To               []string         `json:"to"`
 	Cc               []string         `json:"cc,omitempty"`
 	Bcc              []string         `json:"bcc,omitempty"`
