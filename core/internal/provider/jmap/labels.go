@@ -108,7 +108,7 @@ func (p *Provider) ListLabels(ctx context.Context) ([]provider.Label, error) {
 	if err != nil {
 		return nil, classify(err)
 	}
-	roles := classifyMailboxes(list)
+	roles := classifyMailboxes(list, p.cfg.RoleOverrides)
 	p.mbMu.Lock()
 	p.roles = &roles
 	p.mbMu.Unlock()

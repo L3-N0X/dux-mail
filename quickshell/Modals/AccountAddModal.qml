@@ -67,6 +67,7 @@ FloatingWindow {
     property string jmapClientId: ""
     property string jmapClientSecret: ""
     property string jmapWebmail: ""
+    property string jmapCaCert: ""
 
     readonly property bool onOAuth: selectedProvider === "gmail" || selectedProvider === "microsoft"
     readonly property bool hasDefaultOAuthCreds: selectedProvider === "microsoft" ? DankMailService.microsoftHasDefaultCreds : DankMailService.gmailHasDefaultCreds
@@ -132,6 +133,7 @@ FloatingWindow {
         jmapClientId = "";
         jmapClientSecret = "";
         jmapWebmail = "";
+        jmapCaCert = "";
     }
 
     function cancelPendingFlow() {
@@ -327,7 +329,8 @@ FloatingWindow {
             "sessionUrl": jmapServer.trim(),
             "authMethod": jmapAuthMethod,
             "username": jmapAuthMethod === "basic" ? jmapUsername.trim() : "",
-            "webmailUrl": jmapWebmail.trim()
+            "webmailUrl": jmapWebmail.trim(),
+            "caCertPath": jmapCaCert.trim()
         }, res => {
             flowInProgress = false;
             if (res.error) {
@@ -1241,6 +1244,13 @@ FloatingWindow {
                         placeholderText: I18n.tr("Webmail URL (optional)", "account wizard")
                         text: modal.jmapWebmail
                         onTextChanged: modal.jmapWebmail = text
+                    }
+
+                    DankTextField {
+                        Layout.fillWidth: true
+                        placeholderText: I18n.tr("Custom CA certificate PEM path (optional, LAN TLS)", "account wizard")
+                        text: modal.jmapCaCert
+                        onTextChanged: modal.jmapCaCert = text
                     }
 
                     StyledText {

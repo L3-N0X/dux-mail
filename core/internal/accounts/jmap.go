@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,6 +36,69 @@ const (
 	// JMAPAuthOAuth authenticates with an auto-refreshing OAuth 2.0 / OIDC token.
 	JMAPAuthOAuth = "oauth"
 )
+
+// JMAPRoleOverrides allows pinning explicit JMAP mailbox IDs per special-use
+// role when a server omits RFC 8621 roles or uses non-standard folder names.
+type JMAPRoleOverrides struct {
+	Inbox   string `json:"inbox,omitempty"`
+	Archive string `json:"archive,omitempty"`
+	Trash   string `json:"trash,omitempty"`
+	Junk    string `json:"junk,omitempty"`
+	Sent    string `json:"sent,omitempty"`
+	Drafts  string `json:"drafts,omitempty"`
+}
+
+func (o JMAPRoleOverrides) isEmpty() bool {
+	return o.Inbox == "" && o.Archive == "" && o.Trash == "" && o.Junk == "" && o.Sent == "" && o.Drafts == ""
+}
+
+func (o *JMAPRoleOverrides) normalize() {
+	o.Inbox = strings.TrimSpace(o.Inbox)
+	o.Archive = strings.TrimSpace(o.Archive)
+	o.Trash = strings.TrimSpace(o.Trash)
+	o.Junk = strings.TrimSpace(o.Junk)
+	o.Sent = strings.TrimSpace(o.Sent)
+	o.Drafts = strings.TrimSpace(o.Drafts)
+}
+
+func (o JMAPRoleOverrides) toMap() map[string]any {
+	m := map[string]any{}
+	if o.Inbox != "" {
+		m["inbox"] = o.Inbox
+	}
+	if o.Archive != "" {
+		m["archive"] = o.Archive
+	}
+	if o.Trash != "" {
+		m["trash"] = o.Trash
+	}
+	if o.Junk != "" {
+		m["junk"] = o.Junk
+	}
+	if o.Sent != "" {
+		m["sent"] = o.Sent
+	}
+	if o.Drafts != "" {
+		m["drafts"] = o.Drafts
+	}
+	return m
+}
+
+func roleOverridesFromAny(raw any) JMAPRoleOverrides {
+	var o JMAPRoleOverrides
+	m, ok := raw.(map[string]any)
+	if !ok || m == nil {
+		return o
+	}
+	o.Inbox, _ = m["inbox"].(string)
+	o.Archive, _ = m["archive"].(string)
+	o.Trash, _ = m["trash"].(string)
+	o.Junk, _ = m["junk"].(string)
+	o.Sent, _ = m["sent"].(string)
+	o.Drafts, _ = m["drafts"].(string)
+	o.normalize()
+	return o
+}
 
 // JMAPConfig is the non-secret connection config stored in Account.config.
 // The password or bearer token lives in the keyring only (KeyJMAPSecret).
@@ -58,6 +124,12 @@ type JMAPConfig struct {
 	// PushTransport selects the JMAP push transport: "auto" (default, SSE with
 	// WebSocket fallback), "eventsource", or "websocket" (RFC 8887).
 	PushTransport string `json:"pushTransport,omitempty"`
+	// CACertPath optionally points to a PEM-encoded CA certificate file to
+	// trust for private-LAN / self-hosted JMAP servers (e.g. Stalwart on LAN).
+	CACertPath string `json:"caCertPath,omitempty"`
+	// RoleOverrides optionally pins explicit JMAP mailbox IDs for special-use
+	// roles (Inbox, Archive, Trash, Junk, Sent, Drafts).
+	RoleOverrides JMAPRoleOverrides `json:"roleOverrides,omitempty"`
 	// ReadOnly caches whether the JMAP account reported isReadOnly=true.
 	ReadOnly bool `json:"readOnly,omitempty"`
 	// NoSubmission caches whether the JMAP server/account lacked urn:ietf:params:jmap:submission.
@@ -165,6 +237,8 @@ func (c *JMAPConfig) normalize(email string) error {
 	c.OAuthIssuer = strings.TrimSpace(c.OAuthIssuer)
 	c.OAuthAuthURL = strings.TrimSpace(c.OAuthAuthURL)
 	c.OAuthTokenURL = strings.TrimSpace(c.OAuthTokenURL)
+	c.CACertPath = expandLocalPath(c.CACertPath)
+	c.RoleOverrides.normalize()
 	if c.InitialMailboxLimit < 0 {
 		c.InitialMailboxLimit = 0
 	}
@@ -200,6 +274,12 @@ func (c *JMAPConfig) toMap() map[string]any {
 	}
 	if c.PushTransport != "" {
 		m["pushTransport"] = c.PushTransport
+	}
+	if c.CACertPath != "" {
+		m["caCertPath"] = c.CACertPath
+	}
+	if !c.RoleOverrides.isEmpty() {
+		m["roleOverrides"] = c.RoleOverrides.toMap()
 	}
 	if c.ReadOnly {
 		m["readOnly"] = true
@@ -238,6 +318,8 @@ func JMAPConfigFromMap(m map[string]any, email string) (JMAPConfig, error) {
 			cfg.InitialMailboxLimit = v
 		}
 		cfg.PushTransport, _ = m["pushTransport"].(string)
+		cfg.CACertPath, _ = m["caCertPath"].(string)
+		cfg.RoleOverrides = roleOverridesFromAny(m["roleOverrides"])
 		cfg.ReadOnly, _ = m["readOnly"].(bool)
 		cfg.NoSubmission, _ = m["noSubmission"].(bool)
 		cfg.OAuthIssuer, _ = m["oauthIssuer"].(string)
@@ -279,9 +361,46 @@ func (t *jmapAuthTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	return t.base.RoundTrip(cloned)
 }
 
+func expandLocalPath(raw string) string {
+	p := strings.TrimPrefix(strings.TrimSpace(raw), "file://")
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(home, strings.TrimPrefix(p[1:], "/"))
+		}
+	}
+	return p
+}
+
+// BuildJMAPTLSConfig builds a TLS 1.2+ config for host, trusting caCertPath
+// (PEM) in addition to the system root pool when provided, and relaxing
+// verification only for loopback hosts without an explicit CA cert.
+func BuildJMAPTLSConfig(host, caCertPath string) (*tls.Config, error) {
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+	}
+	caPath := expandLocalPath(caCertPath)
+	if caPath != "" {
+		pemBytes, err := os.ReadFile(caPath)
+		if err != nil {
+			return nil, fmt.Errorf("read custom CA certificate %s: %w", caPath, err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("custom CA certificate %s contains no valid PEM certificates", caPath)
+		}
+		tlsCfg.RootCAs = pool
+		return tlsCfg, nil
+	}
+	tlsCfg.InsecureSkipVerify = IsLoopbackHost(host)
+	return tlsCfg, nil
+}
+
 // NewJMAPHTTPClient constructs an *http.Client configured with JMAP auth
 // (Basic or Bearer), redirect handling compatible with /.well-known/jmap,
-// and loopback TLS relaxation for local testing.
+// optional custom CA certificate trust, and loopback TLS relaxation.
 func NewJMAPHTTPClient(cfg JMAPConfig, secret string) (*http.Client, error) {
 	u, err := url.Parse(cfg.SessionURL)
 	if err != nil {
@@ -296,12 +415,13 @@ func NewJMAPHTTPClient(cfg JMAPConfig, secret string) (*http.Client, error) {
 		authHeader = "Basic " + cred
 	}
 
+	tlsCfg, err := BuildJMAPTLSConfig(u.Hostname(), cfg.CACertPath)
+	if err != nil {
+		return nil, err
+	}
 	baseTransport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		TLSClientConfig: &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			InsecureSkipVerify: IsLoopbackHost(u.Hostname()),
-		},
+		Proxy:           http.ProxyFromEnvironment,
+		TLSClientConfig: tlsCfg,
 	}
 
 	return &http.Client{
@@ -605,4 +725,73 @@ func UpdateJMAPCredentials(ctx context.Context, db *ent.Client, accountID uuid.U
 		return Result{}, err
 	}
 	return Result{AccountID: acct.ID.String(), Email: acct.Email, Created: false}, nil
+}
+
+// JMAPConfigPatch updates non-secret JMAP account settings (custom CA cert,
+// mailbox role overrides, push transport, initial sync limit, webmail URL)
+// in place. Nil pointer fields keep their existing value.
+type JMAPConfigPatch struct {
+	WebmailURL          *string
+	CACertPath          *string
+	PushTransport       *string
+	InitialMailboxLimit *int
+	RoleOverrides       *JMAPRoleOverrides
+}
+
+// UpdateJMAPConfig patches an existing JMAP account's non-secret config in place,
+// validating any custom CA certificate file and normalized settings before saving.
+func UpdateJMAPConfig(ctx context.Context, db *ent.Client, accountID uuid.UUID, patch JMAPConfigPatch) (JMAPConfig, error) {
+	acct, err := db.Account.Get(ctx, accountID)
+	if err != nil {
+		return JMAPConfig{}, err
+	}
+	if acct.Type != entaccount.TypeJmap {
+		return JMAPConfig{}, fmt.Errorf("account %s is not a JMAP account", acct.Email)
+	}
+	cfg, err := JMAPConfigFromMap(acct.Config, acct.Email)
+	if err != nil {
+		return JMAPConfig{}, err
+	}
+	if patch.WebmailURL != nil {
+		cfg.WebmailURL = *patch.WebmailURL
+	}
+	if patch.CACertPath != nil {
+		cfg.CACertPath = *patch.CACertPath
+	}
+	if patch.PushTransport != nil {
+		cfg.PushTransport = *patch.PushTransport
+	}
+	if patch.InitialMailboxLimit != nil {
+		cfg.InitialMailboxLimit = *patch.InitialMailboxLimit
+	}
+	if patch.RoleOverrides != nil {
+		cfg.RoleOverrides = *patch.RoleOverrides
+	}
+	if err := cfg.normalize(acct.Email); err != nil {
+		return JMAPConfig{}, err
+	}
+	if cfg.CACertPath != "" {
+		u, err := url.Parse(cfg.SessionURL)
+		if err != nil {
+			return JMAPConfig{}, err
+		}
+		if _, err := BuildJMAPTLSConfig(u.Hostname(), cfg.CACertPath); err != nil {
+			return JMAPConfig{}, err
+		}
+	}
+	// Preserve any extra keys (such as monitored "labels") already in Account.Config.
+	merged := map[string]any{}
+	for k, v := range acct.Config {
+		merged[k] = v
+	}
+	for _, k := range []string{"webmailUrl", "caCertPath", "pushTransport", "initialMailboxLimit", "roleOverrides"} {
+		delete(merged, k)
+	}
+	for k, v := range cfg.toMap() {
+		merged[k] = v
+	}
+	if _, err := db.Account.UpdateOne(acct).SetConfig(merged).Save(ctx); err != nil {
+		return JMAPConfig{}, err
+	}
+	return cfg, nil
 }

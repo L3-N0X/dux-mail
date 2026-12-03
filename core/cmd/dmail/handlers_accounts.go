@@ -483,6 +483,19 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		cfg.Username, _ = p["username"].(string)
 		cfg.AccountID, _ = p["accountId"].(string)
 		cfg.WebmailURL, _ = p["webmailUrl"].(string)
+		cfg.CACertPath, _ = p["caCertPath"].(string)
+		cfg.PushTransport, _ = p["pushTransport"].(string)
+		if lim, ok := p["initialMailboxLimit"].(float64); ok && int(lim) > 0 {
+			cfg.InitialMailboxLimit = int(lim)
+		}
+		if ro, ok := p["roleOverrides"].(map[string]any); ok {
+			cfg.RoleOverrides.Inbox, _ = ro["inbox"].(string)
+			cfg.RoleOverrides.Archive, _ = ro["archive"].(string)
+			cfg.RoleOverrides.Trash, _ = ro["trash"].(string)
+			cfg.RoleOverrides.Junk, _ = ro["junk"].(string)
+			cfg.RoleOverrides.Sent, _ = ro["sent"].(string)
+			cfg.RoleOverrides.Drafts, _ = ro["drafts"].(string)
+		}
 
 		res, err := accounts.AddJMAP(ctx, d.db, cfg, email, secret)
 		if err != nil {
@@ -513,6 +526,45 @@ func (d *daemon) registerAccountIPC(srv *ipc.Server) {
 		d.requestReload()
 		d.bus.Publish("accounts.changed", map[string]any{"accountId": res.AccountID})
 		return res, nil
+	})
+
+	srv.Register("accounts.jmap.updateConfig", func(ctx context.Context, p map[string]any) (any, error) {
+		idStr, _ := p["id"].(string)
+		id, err := parseUUID(idStr)
+		if err != nil {
+			return nil, fmt.Errorf("bad account id")
+		}
+		var patch accounts.JMAPConfigPatch
+		if v, ok := p["webmailUrl"].(string); ok {
+			patch.WebmailURL = &v
+		}
+		if v, ok := p["caCertPath"].(string); ok {
+			patch.CACertPath = &v
+		}
+		if v, ok := p["pushTransport"].(string); ok {
+			patch.PushTransport = &v
+		}
+		if v, ok := p["initialMailboxLimit"].(float64); ok {
+			lim := int(v)
+			patch.InitialMailboxLimit = &lim
+		}
+		if ro, ok := p["roleOverrides"].(map[string]any); ok {
+			var ov accounts.JMAPRoleOverrides
+			ov.Inbox, _ = ro["inbox"].(string)
+			ov.Archive, _ = ro["archive"].(string)
+			ov.Trash, _ = ro["trash"].(string)
+			ov.Junk, _ = ro["junk"].(string)
+			ov.Sent, _ = ro["sent"].(string)
+			ov.Drafts, _ = ro["drafts"].(string)
+			patch.RoleOverrides = &ov
+		}
+		cfg, err := accounts.UpdateJMAPConfig(ctx, d.db, id, patch)
+		if err != nil {
+			return nil, err
+		}
+		d.requestReload()
+		d.bus.Publish("accounts.changed", map[string]any{"accountId": idStr})
+		return cfg, nil
 	})
 
 	srv.Register("accounts.remove", func(ctx context.Context, p map[string]any) (any, error) {

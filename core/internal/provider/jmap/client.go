@@ -284,8 +284,12 @@ func (c *Client) AuthHeader(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-// TLSConfigForHost returns a TLS config consistent with this client's HTTP transport.
+// TLSConfigForHost returns a TLS config consistent with this client's HTTP
+// transport, including any user-configured LAN CA certificate.
 func (c *Client) TLSConfigForHost(host string) *tls.Config {
+	if tlsCfg, err := accounts.BuildJMAPTLSConfig(host, c.cfg.CACertPath); err == nil {
+		return tlsCfg
+	}
 	return &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: accounts.IsLoopbackHost(host),

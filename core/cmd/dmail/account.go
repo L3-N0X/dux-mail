@@ -113,6 +113,13 @@ func accountCmd() *cobra.Command {
 	addJMAP.Flags().String("client-secret", "", "optional OAuth 2.0 / OIDC client secret (for --auth oauth)")
 	addJMAP.Flags().StringSlice("oauth-scope", nil, "optional OAuth scopes (defaults to server discovery)")
 	addJMAP.Flags().String("push-transport", "", "push transport: auto|eventsource|websocket (default auto)")
+	addJMAP.Flags().String("ca-cert", "", "optional PEM CA certificate path to trust for private-LAN TLS servers")
+	addJMAP.Flags().Int("sync-limit", 0, "optional initial per-mailbox thread sync limit (default 200)")
+	addJMAP.Flags().String("archive-mailbox", "", "optional JMAP mailboxId override for Archive")
+	addJMAP.Flags().String("trash-mailbox", "", "optional JMAP mailboxId override for Trash")
+	addJMAP.Flags().String("junk-mailbox", "", "optional JMAP mailboxId override for Junk/Spam")
+	addJMAP.Flags().String("sent-mailbox", "", "optional JMAP mailboxId override for Sent")
+	addJMAP.Flags().String("drafts-mailbox", "", "optional JMAP mailboxId override for Drafts")
 
 	// dcal-parity subcommand groups: `dmail account setup google|microsoft`
 	// and `dmail account add google|microsoft|imap|jmap`.
@@ -349,6 +356,27 @@ func runAccountAddJMAP(c *cobra.Command, email string) error {
 	}
 	if v, _ := c.Flags().GetString("push-transport"); v != "" {
 		cfg.PushTransport = v
+	}
+	if v, _ := c.Flags().GetString("ca-cert"); v != "" {
+		cfg.CACertPath = v
+	}
+	if v, _ := c.Flags().GetInt("sync-limit"); v > 0 {
+		cfg.InitialMailboxLimit = v
+	}
+	if v, _ := c.Flags().GetString("archive-mailbox"); v != "" {
+		cfg.RoleOverrides.Archive = v
+	}
+	if v, _ := c.Flags().GetString("trash-mailbox"); v != "" {
+		cfg.RoleOverrides.Trash = v
+	}
+	if v, _ := c.Flags().GetString("junk-mailbox"); v != "" {
+		cfg.RoleOverrides.Junk = v
+	}
+	if v, _ := c.Flags().GetString("sent-mailbox"); v != "" {
+		cfg.RoleOverrides.Sent = v
+	}
+	if v, _ := c.Flags().GetString("drafts-mailbox"); v != "" {
+		cfg.RoleOverrides.Drafts = v
 	}
 
 	if strings.EqualFold(strings.TrimSpace(cfg.AuthMethod), accounts.JMAPAuthOAuth) {

@@ -236,14 +236,14 @@ func (p *Provider) resolveMailboxes(ctx context.Context, forceRefresh bool) (mai
 		return mailboxRoles{}, err
 	}
 
-	r := classifyMailboxes(list)
+	r := classifyMailboxes(list, p.cfg.RoleOverrides)
 	p.mbMu.Lock()
 	p.roles = &r
 	p.mbMu.Unlock()
 	return r, nil
 }
 
-func classifyMailboxes(list []*mailbox.Mailbox) mailboxRoles {
+func classifyMailboxes(list []*mailbox.Mailbox, overrides accounts.JMAPRoleOverrides) mailboxRoles {
 	r := mailboxRoles{
 		SystemIDs: map[gojmap.ID]bool{},
 		CustomIDs: map[gojmap.ID]bool{},
@@ -303,6 +303,25 @@ func classifyMailboxes(list []*mailbox.Mailbox) mailboxRoles {
 				r.Drafts = mb.ID
 			}
 		}
+	}
+	// Third pass: explicit per-account role overrides win over auto-detection.
+	if overrides.Inbox != "" {
+		r.Inbox = gojmap.ID(overrides.Inbox)
+	}
+	if overrides.Archive != "" {
+		r.Archive = gojmap.ID(overrides.Archive)
+	}
+	if overrides.Trash != "" {
+		r.Trash = gojmap.ID(overrides.Trash)
+	}
+	if overrides.Junk != "" {
+		r.Junk = gojmap.ID(overrides.Junk)
+	}
+	if overrides.Sent != "" {
+		r.Sent = gojmap.ID(overrides.Sent)
+	}
+	if overrides.Drafts != "" {
+		r.Drafts = gojmap.ID(overrides.Drafts)
 	}
 	for _, id := range []gojmap.ID{r.Inbox, r.Archive, r.Trash, r.Junk, r.Sent, r.Drafts} {
 		if id != "" {

@@ -431,6 +431,7 @@
     "Username (optional, leave empty to keep)": "Usuário (opcional, deixe em branco para manter)",
     "New API or bearer token": "Novo token de API ou bearer",
     "New password (or app password)": "Nova senha (ou senha de aplicativo)",
-    "Update": "Atualizar"
+    "Update": "Atualizar",
+    "Custom CA certificate PEM path (optional, LAN TLS)": "Caminho do certificado CA PEM personalizado (opcional, TLS em LAN)"
   }
 }

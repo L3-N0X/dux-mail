@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -243,4 +246,111 @@ func TestJMAPDiscoveryRedirectAndAddAccount(t *testing.T) {
 	if err != nil || newSec != "rotated-tok-77" {
 		t.Fatalf("keyring rotated secret = %q, err=%v", newSec, err)
 	}
+}
+
+func TestJMAPCustomCATLSAndConfigPatch(t *testing.T) {
+	// Spin up a self-signed TLS JMAP session server and export its leaf cert as PEM.
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/jmap" {
+			http.Redirect(w, r, "/jmap/session", http.StatusTemporaryRedirect)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"capabilities": map[string]any{
+				"urn:ietf:params:jmap:core": map[string]any{},
+				"urn:ietf:params:jmap:mail": map[string]any{},
+			},
+			"accounts": map[string]any{
+				"u1": map[string]any{"name": "lan@example.internal"},
+			},
+			"primaryAccounts": map[string]string{"urn:ietf:params:jmap:mail": "u1"},
+			"username":        "lan@example.internal",
+			"apiUrl":          tlsSrvURL(r) + "/jmap/",
+		})
+	}))
+	defer tlsSrv.Close()
+
+	caPath := filepath.Join(t.TempDir(), "lan-ca.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: tlsSrv.Certificate().Raw,
+	})
+	if err := os.WriteFile(caPath, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// BuildJMAPTLSConfig with valid PEM loads RootCAs and enforces verification (InsecureSkipVerify=false).
+	tlsCfg, err := BuildJMAPTLSConfig("mail.lan.internal", caPath)
+	if err != nil {
+		t.Fatalf("BuildJMAPTLSConfig valid PEM: %v", err)
+	}
+	if tlsCfg.RootCAs == nil || tlsCfg.InsecureSkipVerify {
+		t.Fatalf("expected RootCAs populated with strict verification, got rootCAs=%v insecure=%v", tlsCfg.RootCAs != nil, tlsCfg.InsecureSkipVerify)
+	}
+
+	// Invalid PEM and missing file must return clear errors.
+	badPath := filepath.Join(t.TempDir(), "bad.pem")
+	_ = os.WriteFile(badPath, []byte("not a cert"), 0o600)
+	if _, err := BuildJMAPTLSConfig("mail.lan.internal", badPath); err == nil {
+		t.Fatal("expected error for invalid PEM CA file")
+	}
+	if _, err := BuildJMAPTLSConfig("mail.lan.internal", filepath.Join(t.TempDir(), "missing.pem")); err == nil {
+		t.Fatal("expected error for missing CA file")
+	}
+
+	// Verify TestJMAP succeeds against tlsSrv using the custom CA certificate (strict verification).
+	info, err := TestJMAP(context.Background(), JMAPConfig{
+		SessionURL: tlsSrv.URL,
+		AuthMethod: JMAPAuthBearer,
+		CACertPath: caPath,
+	}, "lan@example.internal", "tok")
+	if err != nil {
+		t.Fatalf("TestJMAP with custom CA failed: %v", err)
+	}
+	if info.AccountID != "u1" {
+		t.Fatalf("expected accountId u1, got %q", info.AccountID)
+	}
+
+	// Verify UpdateJMAPConfig patches roleOverrides, caCertPath, pushTransport, and preserves monitored labels.
+	db := openTestDB(t)
+	keyring.SetFallbackDB(db)
+	t.Cleanup(func() { keyring.SetFallbackDB(nil) })
+
+	added, err := AddJMAP(context.Background(), db, JMAPConfig{
+		SessionURL: tlsSrv.URL,
+		AuthMethod: JMAPAuthBearer,
+		CACertPath: caPath,
+	}, "lan@example.internal", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acctID := uuid.MustParse(added.AccountID)
+	acct, _ := db.Account.Get(context.Background(), acctID)
+	cfgMap := acct.Config
+	cfgMap["labels"] = []string{"mb-custom"}
+	_, _ = db.Account.UpdateOne(acct).SetConfig(cfgMap).Save(context.Background())
+
+	ws := "websocket"
+	lim := 500
+	ov := JMAPRoleOverrides{Archive: "mb-alt-arch", Trash: "mb-alt-trash"}
+	updated, err := UpdateJMAPConfig(context.Background(), db, acctID, JMAPConfigPatch{
+		PushTransport:       &ws,
+		InitialMailboxLimit: &lim,
+		RoleOverrides:       &ov,
+	})
+	if err != nil {
+		t.Fatalf("UpdateJMAPConfig: %v", err)
+	}
+	if updated.PushTransport != "websocket" || updated.InitialMailboxLimit != 500 || updated.RoleOverrides.Archive != "mb-alt-arch" || updated.CACertPath != caPath {
+		t.Fatalf("unexpected patched JMAPConfig: %+v", updated)
+	}
+	reloaded, _ := db.Account.Get(context.Background(), acctID)
+	if _, hasLabels := reloaded.Config["labels"]; !hasLabels {
+		t.Fatal("expected UpdateJMAPConfig to preserve monitored labels key")
+	}
+}
+
+func tlsSrvURL(r *http.Request) string {
+	return "https://" + r.Host
 }

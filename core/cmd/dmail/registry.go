@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	gosync "sync"
 	"time"
@@ -194,11 +195,27 @@ func (r *registry) build(ctx context.Context, a *ent.Account, all []*ent.Account
 				Scopes: jmapCfg.OAuthScopes,
 			}
 			broker := oauth.NewBrokerFor(ep, creds.ClientID, creds.ClientSecret, r.cfg.OAuthBindAddr)
-			hc, err := broker.Client(ctx, a.ID.String())
+			oauthCtx := ctx
+			if jmapCfg.CACertPath != "" {
+				if u, uerr := url.Parse(jmapCfg.SessionURL); uerr == nil {
+					tlsCfg, terr := accounts.BuildJMAPTLSConfig(u.Hostname(), jmapCfg.CACertPath)
+					if terr != nil {
+						return nil, terr
+					}
+					oauthCtx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{
+						Timeout: 45 * time.Second,
+						Transport: &http.Transport{
+							Proxy:           http.ProxyFromEnvironment,
+							TLSClientConfig: tlsCfg,
+						},
+					})
+				}
+			}
+			hc, err := broker.Client(oauthCtx, a.ID.String())
 			if err != nil {
 				return nil, err
 			}
-			ts, _ := broker.TokenSource(ctx, a.ID.String())
+			ts, _ := broker.TokenSource(oauthCtx, a.ID.String())
 			r.mu.Lock()
 			r.clients[a.ID] = hc
 			r.mu.Unlock()
