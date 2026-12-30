@@ -95,6 +95,11 @@ func InInbox(v bool) predicate.Thread {
 	return predicate.Thread(sql.FieldEQ(FieldInInbox, v))
 }
 
+// FolderArrival applies equality check predicate on the "folder_arrival" field. It's identical to FolderArrivalEQ.
+func FolderArrival(v bool) predicate.Thread {
+	return predicate.Thread(sql.FieldEQ(FieldFolderArrival, v))
+}
+
 // SnoozedUntil applies equality check predicate on the "snoozed_until" field. It's identical to SnoozedUntilEQ.
 func SnoozedUntil(v time.Time) predicate.Thread {
 	return predicate.Thread(sql.FieldEQ(FieldSnoozedUntil, v))
@@ -433,6 +438,16 @@ func InInboxEQ(v bool) predicate.Thread {
 // InInboxNEQ applies the NEQ predicate on the "in_inbox" field.
 func InInboxNEQ(v bool) predicate.Thread {
 	return predicate.Thread(sql.FieldNEQ(FieldInInbox, v))
+}
+
+// FolderArrivalEQ applies the EQ predicate on the "folder_arrival" field.
+func FolderArrivalEQ(v bool) predicate.Thread {
+	return predicate.Thread(sql.FieldEQ(FieldFolderArrival, v))
+}
+
+// FolderArrivalNEQ applies the NEQ predicate on the "folder_arrival" field.
+func FolderArrivalNEQ(v bool) predicate.Thread {
+	return predicate.Thread(sql.FieldNEQ(FieldFolderArrival, v))
 }
 
 // SnoozedUntilEQ applies the EQ predicate on the "snoozed_until" field.

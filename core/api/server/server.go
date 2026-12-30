@@ -134,9 +134,10 @@ func BuildStatus(ctx context.Context, deps Deps) (*models.DaemonStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	unread := 0
+	unread, folderUnread := 0, 0
 	for _, a := range accounts {
 		unread += a.Unread
+		folderUnread += a.FolderUnread
 	}
 	dnd := false
 	if deps.DND != nil {
@@ -147,13 +148,14 @@ func BuildStatus(ctx context.Context, deps Deps) (*models.DaemonStatus, error) {
 		usage = deps.APIUsage()
 	}
 	return &models.DaemonStatus{
-		Version:   deps.Version,
-		Commit:    deps.Commit,
-		BuildTime: deps.BuildTime,
-		Accounts:  accounts,
-		Unread:   unread,
-		Queue:    queue,
-		DND:      dnd,
-		APIUsage: usage,
+		Version:      deps.Version,
+		Commit:       deps.Commit,
+		BuildTime:    deps.BuildTime,
+		Accounts:     accounts,
+		Unread:       unread,
+		FolderUnread: folderUnread,
+		Queue:        queue,
+		DND:          dnd,
+		APIUsage:     usage,
 	}, nil
 }

@@ -151,6 +151,8 @@ PluginComponent {
         } else {
             const params = {
                 "inbox": root.mailboxView === "inbox",
+                // Also list new mail that server filters filed into folders.
+                "folderUnread": root.mailboxView === "inbox",
                 "starred": root.mailboxView === "starred",
                 "limit": 20
             };
@@ -317,8 +319,8 @@ PluginComponent {
     function senderInfoOf(t) {
         if (!t)
             return { "prefix": "", "latest": "", "count": 0 };
-        if (Array.isArray(t.to)) {
-            if (t.to.length === 0)
+        if (root.mailboxView === "drafts" || Array.isArray(t.to)) {
+            if (!Array.isArray(t.to) || t.to.length === 0)
                 return { "prefix": "", "latest": I18n.trFor("dankmailUnread", "Draft"), "count": 0 };
             return { "prefix": "", "latest": root.displayAddrName(t.to[0]), "count": 0 };
         }
@@ -398,6 +400,12 @@ PluginComponent {
         syncGuard.stop();
     }
 
+    // Inbox unread plus new mail that server filters filed into folders
+    // (absent on older daemons).
+    function unreadOf(o) {
+        return (o.unread || 0) + (o.folderUnread || 0);
+    }
+
     function handleResponse(msg) {
         if (msg.id === root._syncReqId) {
             root.syncing = false;
@@ -408,7 +416,7 @@ PluginComponent {
             return;
         }
         if (msg.id === root._statusReqId && msg.result) {
-            root.unread = msg.result.unread || 0;
+            root.unread = root.unreadOf(msg.result);
             root.dnd = !!msg.result.dnd;
             root.accounts = msg.result.accounts || [];
             if (root.filterAccount && !root.accounts.some(a => a.id === root.filterAccount))
@@ -800,8 +808,9 @@ PluginComponent {
                                 readonly property color ringColor: Theme.isLightMode ? dotAccent.onContainer : dotAccent.container
                                 readonly property string tooltipLabel: {
                                     const email = modelData.email || modelData.displayName || I18n.trFor("dankmailUnread", "Account");
-                                    if ((modelData.unread || 0) > 0)
-                                        return email + " · " + I18n.trFor("dankmailUnread", "%1 unread").arg(modelData.unread);
+                                    const unread = root.unreadOf(modelData);
+                                    if (unread > 0)
+                                        return email + " · " + I18n.trFor("dankmailUnread", "%1 unread").arg(unread);
                                     return email;
                                 }
 
@@ -981,7 +990,7 @@ PluginComponent {
                                         // no logical sender and skip it).
                                         Rectangle {
                                             id: senderAvatarBubble
-                                            visible: !Array.isArray(mailRow.modelData.to)
+                                            visible: root.mailboxView !== "drafts" && !Array.isArray(mailRow.modelData.to)
                                             width: root.avatarSize
                                             height: root.avatarSize
                                             radius: Theme.fullRadius(width, height)

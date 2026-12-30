@@ -287,7 +287,15 @@ func upsertThread(ctx context.Context, tx *ent.Tx, accountID uuid.UUID, d provid
 				"subject":   d.Subject,
 				"snippet":   m.Snippet,
 				"inInbox":   d.InInbox,
+				// Filed into a folder by a server-side filter: notifies
+				// even though the thread is not in the inbox.
+				"folderDelivery": m.FolderDelivery,
 			})
+			if m.FolderDelivery && !row.FolderArrival {
+				if row, err = tx.Thread.UpdateOne(row).SetFolderArrival(true).Save(ctx); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return arrivals, nil

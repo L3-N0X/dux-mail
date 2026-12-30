@@ -40,6 +40,8 @@ type Thread struct {
 	InInbox bool `json:"in_inbox,omitempty"`
 	// Labels holds the value of the "labels" field.
 	Labels []string `json:"labels,omitempty"`
+	// FolderArrival holds the value of the "folder_arrival" field.
+	FolderArrival bool `json:"folder_arrival,omitempty"`
 	// SnoozedUntil holds the value of the "snoozed_until" field.
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
 	// MessageCount holds the value of the "message_count" field.
@@ -95,7 +97,7 @@ func (*Thread) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case thread.FieldParticipants, thread.FieldLabels:
 			values[i] = new([]byte)
-		case thread.FieldUnread, thread.FieldStarred, thread.FieldInInbox, thread.FieldHasAttachments:
+		case thread.FieldUnread, thread.FieldStarred, thread.FieldInInbox, thread.FieldFolderArrival, thread.FieldHasAttachments:
 			values[i] = new(sql.NullBool)
 		case thread.FieldID, thread.FieldMessageCount:
 			values[i] = new(sql.NullInt64)
@@ -190,6 +192,12 @@ func (_m *Thread) assignValues(columns []string, values []any) error {
 				if err := json.Unmarshal(*value, &_m.Labels); err != nil {
 					return fmt.Errorf("unmarshal field labels: %w", err)
 				}
+			}
+		case thread.FieldFolderArrival:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field folder_arrival", values[i])
+			} else if value.Valid {
+				_m.FolderArrival = value.Bool
 			}
 		case thread.FieldSnoozedUntil:
 			if value, ok := values[i].(*sql.NullTime); !ok {
@@ -307,6 +315,9 @@ func (_m *Thread) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("labels=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Labels))
+	builder.WriteString(", ")
+	builder.WriteString("folder_arrival=")
+	builder.WriteString(fmt.Sprintf("%v", _m.FolderArrival))
 	builder.WriteString(", ")
 	if v := _m.SnoozedUntil; v != nil {
 		builder.WriteString("snoozed_until=")

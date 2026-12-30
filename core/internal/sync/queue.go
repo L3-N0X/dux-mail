@@ -164,11 +164,12 @@ func opThreads(ctx context.Context, tx *ent.Tx, accountID uuid.UUID, threadIDs [
 
 func snapshotState(t *ent.Thread) ThreadState {
 	return ThreadState{
-		Labels:       append([]string{}, t.Labels...),
-		Unread:       t.Unread,
-		Starred:      t.Starred,
-		InInbox:      t.InInbox,
-		SnoozedUntil: t.SnoozedUntil,
+		Labels:        append([]string{}, t.Labels...),
+		Unread:        t.Unread,
+		Starred:       t.Starred,
+		InInbox:       t.InInbox,
+		SnoozedUntil:  t.SnoozedUntil,
+		FolderArrival: t.FolderArrival,
 	}
 }
 
@@ -196,7 +197,7 @@ func applyLocal(ctx context.Context, tx *ent.Tx, op *Op, rows []*ent.Thread) err
 					labels = append(labels, label)
 				}
 			}
-			u.SetInInbox(false).SetLabels(labels)
+			u.SetInInbox(false).SetFolderArrival(false).SetLabels(labels)
 		case OpUnspam:
 			labels := make([]string, 0, len(t.Labels))
 			for _, l := range t.Labels {
@@ -212,7 +213,7 @@ func applyLocal(ctx context.Context, tx *ent.Tx, op *Op, rows []*ent.Thread) err
 					labels = append(labels, l)
 				}
 			}
-			u.SetInInbox(false).SetLabels(labels)
+			u.SetInInbox(false).SetFolderArrival(false).SetLabels(labels)
 		case OpSnooze:
 			if op.Payload.Snooze == nil {
 				return fmt.Errorf("sync: snooze op without payload")
@@ -282,6 +283,9 @@ func revertLocal(ctx context.Context, tx *ent.Tx, op Op) error {
 			SetUnread(prev.Unread).
 			SetStarred(prev.Starred).
 			SetInInbox(prev.InInbox)
+		if prev.FolderArrival {
+			u.SetFolderArrival(true)
+		}
 		// Old queued operations have no label snapshot.
 		if prev.Labels != nil {
 			u.SetLabels(prev.Labels)

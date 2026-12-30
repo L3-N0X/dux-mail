@@ -203,16 +203,20 @@ func init() {
 	threadDescLabels := threadFields[9].Descriptor()
 	// thread.DefaultLabels holds the default value on creation for the labels field.
 	thread.DefaultLabels = threadDescLabels.Default.([]string)
+	// threadDescFolderArrival is the schema descriptor for folder_arrival field.
+	threadDescFolderArrival := threadFields[10].Descriptor()
+	// thread.DefaultFolderArrival holds the default value on creation for the folder_arrival field.
+	thread.DefaultFolderArrival = threadDescFolderArrival.Default.(bool)
 	// threadDescMessageCount is the schema descriptor for message_count field.
-	threadDescMessageCount := threadFields[11].Descriptor()
+	threadDescMessageCount := threadFields[12].Descriptor()
 	// thread.DefaultMessageCount holds the default value on creation for the message_count field.
 	thread.DefaultMessageCount = threadDescMessageCount.Default.(int)
 	// threadDescHasAttachments is the schema descriptor for has_attachments field.
-	threadDescHasAttachments := threadFields[12].Descriptor()
+	threadDescHasAttachments := threadFields[13].Descriptor()
 	// thread.DefaultHasAttachments holds the default value on creation for the has_attachments field.
 	thread.DefaultHasAttachments = threadDescHasAttachments.Default.(bool)
 	// threadDescLastSender is the schema descriptor for last_sender field.
-	threadDescLastSender := threadFields[13].Descriptor()
+	threadDescLastSender := threadFields[14].Descriptor()
 	// thread.DefaultLastSender holds the default value on creation for the last_sender field.
 	thread.DefaultLastSender = threadDescLastSender.Default.(string)
 }

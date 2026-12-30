@@ -18,6 +18,9 @@ type AccountView struct {
 	LastError   string     `json:"lastError,omitempty"`
 	LastSyncAt  *time.Time `json:"lastSyncAt,omitempty"`
 	Unread      int        `json:"unread"`
+	// FolderUnread counts unread threads delivered straight into a folder
+	// by a server-side filter. They are not part of Unread (inbox only).
+	FolderUnread int `json:"folderUnread"`
 	// Capabilities lists the optional features of the account's provider
 	// ("labels"). Empty (never null) when the provider declares none, or
 	// when the account is currently unavailable.
@@ -128,14 +131,16 @@ type APIUsageStats struct {
 }
 
 type DaemonStatus struct {
-	Version   string         `json:"version"`
-	Commit    string         `json:"commit,omitempty"`
-	BuildTime string         `json:"buildTime,omitempty"`
-	Accounts  []AccountView  `json:"accounts"`
-	Unread   int            `json:"unread"`
-	Queue    QueueStats     `json:"queue"`
-	DND      bool           `json:"dnd"`
-	APIUsage *APIUsageStats `json:"apiUsage,omitempty"`
+	Version   string        `json:"version"`
+	Commit    string        `json:"commit,omitempty"`
+	BuildTime string        `json:"buildTime,omitempty"`
+	Accounts  []AccountView `json:"accounts"`
+	Unread    int           `json:"unread"`
+	// FolderUnread sums AccountView.FolderUnread; not included in Unread.
+	FolderUnread int            `json:"folderUnread"`
+	Queue        QueueStats     `json:"queue"`
+	DND          bool           `json:"dnd"`
+	APIUsage     *APIUsageStats `json:"apiUsage,omitempty"`
 }
 
 // LabelView is one user label of one account (the cached catalog).

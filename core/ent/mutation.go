@@ -5774,6 +5774,7 @@ type ThreadMutation struct {
 	in_inbox           *bool
 	labels             *[]string
 	appendlabels       []string
+	folder_arrival     *bool
 	snoozed_until      *time.Time
 	message_count      *int
 	addmessage_count   *int
@@ -6292,6 +6293,42 @@ func (m *ThreadMutation) ResetLabels() {
 	m.appendlabels = nil
 }
 
+// SetFolderArrival sets the "folder_arrival" field.
+func (m *ThreadMutation) SetFolderArrival(b bool) {
+	m.folder_arrival = &b
+}
+
+// FolderArrival returns the value of the "folder_arrival" field in the mutation.
+func (m *ThreadMutation) FolderArrival() (r bool, exists bool) {
+	v := m.folder_arrival
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFolderArrival returns the old "folder_arrival" field's value of the Thread entity.
+// If the Thread object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ThreadMutation) OldFolderArrival(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFolderArrival is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFolderArrival requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFolderArrival: %w", err)
+	}
+	return oldValue.FolderArrival, nil
+}
+
+// ResetFolderArrival resets all changes to the "folder_arrival" field.
+func (m *ThreadMutation) ResetFolderArrival() {
+	m.folder_arrival = nil
+}
+
 // SetSnoozedUntil sets the "snoozed_until" field.
 func (m *ThreadMutation) SetSnoozedUntil(t time.Time) {
 	m.snoozed_until = &t
@@ -6645,7 +6682,7 @@ func (m *ThreadMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ThreadMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 16)
 	if m.provider_thread_id != nil {
 		fields = append(fields, thread.FieldProviderThreadID)
 	}
@@ -6675,6 +6712,9 @@ func (m *ThreadMutation) Fields() []string {
 	}
 	if m.labels != nil {
 		fields = append(fields, thread.FieldLabels)
+	}
+	if m.folder_arrival != nil {
+		fields = append(fields, thread.FieldFolderArrival)
 	}
 	if m.snoozed_until != nil {
 		fields = append(fields, thread.FieldSnoozedUntil)
@@ -6719,6 +6759,8 @@ func (m *ThreadMutation) Field(name string) (ent.Value, bool) {
 		return m.InInbox()
 	case thread.FieldLabels:
 		return m.Labels()
+	case thread.FieldFolderArrival:
+		return m.FolderArrival()
 	case thread.FieldSnoozedUntil:
 		return m.SnoozedUntil()
 	case thread.FieldMessageCount:
@@ -6758,6 +6800,8 @@ func (m *ThreadMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldInInbox(ctx)
 	case thread.FieldLabels:
 		return m.OldLabels(ctx)
+	case thread.FieldFolderArrival:
+		return m.OldFolderArrival(ctx)
 	case thread.FieldSnoozedUntil:
 		return m.OldSnoozedUntil(ctx)
 	case thread.FieldMessageCount:
@@ -6846,6 +6890,13 @@ func (m *ThreadMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetLabels(v)
+		return nil
+	case thread.FieldFolderArrival:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFolderArrival(v)
 		return nil
 	case thread.FieldSnoozedUntil:
 		v, ok := value.(time.Time)
@@ -6996,6 +7047,9 @@ func (m *ThreadMutation) ResetField(name string) error {
 		return nil
 	case thread.FieldLabels:
 		m.ResetLabels()
+		return nil
+	case thread.FieldFolderArrival:
+		m.ResetFolderArrival()
 		return nil
 	case thread.FieldSnoozedUntil:
 		m.ResetSnoozedUntil()

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	gosync "sync"
 	"sync/atomic"
 	"syscall"
@@ -433,8 +434,18 @@ func (d *daemon) handleEvent(ctx context.Context, ev bus.Event) {
 		if d.dnd.Load() {
 			return
 		}
-		if inInbox, ok := ev.Payload["inInbox"].(bool); ok && !inInbox {
-			return // MVP: only INBOX notifies (NotifyRules land in anillo 2)
+		// Inbox mail notifies, and so does new mail a server-side filter
+		// filed straight into a folder. Anything else (archived, spam) is
+		// silent until NotifyRules land in anillo 2.
+		folderDelivery, _ := ev.Payload["folderDelivery"].(bool)
+		inInbox, ok := ev.Payload["inInbox"].(bool)
+		if ok && !inInbox && !folderDelivery {
+			return
+		}
+		actions := d.notifyActions()
+		if ok && !inInbox {
+			// Already filed: archiving only moves mail out of the inbox.
+			actions = slices.DeleteFunc(actions, func(a notify.Action) bool { return a.Key == "archive" })
 		}
 		n := notify.Notification{
 			AccountID: str("accountId"),
@@ -442,7 +453,7 @@ func (d *daemon) handleEvent(ctx context.Context, ev bus.Event) {
 			Summary:   str("from"),
 			Body:      str("subject") + " — " + str("snippet"),
 			Urgency:   notify.UrgencyNormal,
-			Actions:   d.notifyActions(),
+			Actions:   actions,
 			OnAction:  func(key string) { d.notificationAction(key, ev.Payload) },
 		}
 		if _, err := d.notifier.Send(n); err != nil {

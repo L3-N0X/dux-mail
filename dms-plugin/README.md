@@ -70,6 +70,8 @@ Left click opens the popout, middle click shows or hides the app, and right
 click requests synchronization. Hover over an account dot or action button for its label.
 Click an account dot to filter the popout to that account; click again to show all accounts.
 The badge counts unread Inbox mail even when the popout shows Starred or Drafts.
+On JMAP accounts it also counts new unread mail that a server filter filed straight
+into a folder; the popout's Inbox view lists that mail until it is read.
 English is the source language; the plugin includes Spanish translations
 selected by DMS. The desktop application's language setting is separate.
 

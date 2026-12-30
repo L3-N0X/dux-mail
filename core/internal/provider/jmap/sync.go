@@ -252,6 +252,7 @@ func (p *Provider) incrementalSync(ctx context.Context, cur syncCursor, roles ma
 	//    and mailbox moves).
 	emailState := cur.EmailState
 	var changedEmailIDs []gojmap.ID
+	createdEmails := map[string]bool{}
 	emailSeen := map[gojmap.ID]bool{}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -276,6 +277,7 @@ func (p *Provider) incrementalSync(ctx context.Context, cur syncCursor, roles ma
 			return provider.Changes{}, "", fmt.Errorf("jmap: unexpected Email/changes response type %T", inv.Args)
 		}
 		for _, id := range chResp.Created {
+			createdEmails[string(id)] = true
 			if !emailSeen[id] {
 				emailSeen[id] = true
 				changedEmailIDs = append(changedEmailIDs, id)
@@ -394,6 +396,15 @@ func (p *Provider) incrementalSync(ctx context.Context, cur syncCursor, roles ma
 	deltas, missing, _, err := p.fetchThreads(ctx, filtered, roles)
 	if err != nil {
 		return provider.Changes{}, "", err
+	}
+	// Hydration returns whole threads, and folder threads are often not
+	// cached yet. Only emails the server reports as created are deliveries;
+	// the rest is old mail that was moved, flagged or replied to.
+	for i := range deltas {
+		for j := range deltas[i].Messages {
+			m := &deltas[i].Messages[j]
+			m.FolderDelivery = m.FolderDelivery && createdEmails[m.MessageID]
+		}
 	}
 	for _, tid := range missing {
 		if !removedSeen[tid] {
@@ -704,6 +715,23 @@ func (p *Provider) threadDelta(threadID string, msgs []*email.Email, roles mailb
 	return d
 }
 
+// inUserFolderOnly reports whether m is filed in a user-created mailbox and
+// in none that decides its handling otherwise (inbox, archive, junk, ...).
+// Virtual roles such as "all" or "important" may overlap and are ignored.
+func inUserFolderOnly(m *email.Email, roles mailboxRoles) bool {
+	for _, id := range []gojmap.ID{roles.Inbox, roles.Archive, roles.Trash, roles.Junk, roles.Sent, roles.Drafts} {
+		if id != "" && m.MailboxIDs[id] {
+			return false
+		}
+	}
+	for id, present := range m.MailboxIDs {
+		if present && !roles.SystemIDs[id] {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Provider) messageDelta(m *email.Email, roles mailboxRoles) provider.MessageDelta {
 	var ts int64
 	if m.ReceivedAt != nil {
@@ -774,6 +802,7 @@ func (p *Provider) messageDelta(m *email.Email, roles mailboxRoles) provider.Mes
 		MessageID:       string(m.ID),
 		RFC822MessageID: rfcID,
 		IsSent:          roles.Sent != "" && m.MailboxIDs[roles.Sent],
+		FolderDelivery:  !m.Keywords["$seen"] && inUserFolderOnly(m, roles),
 		From:            from,
 		To:              formatAddresses(m.To),
 		Cc:              formatAddresses(m.CC),

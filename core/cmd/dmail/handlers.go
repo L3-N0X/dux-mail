@@ -78,6 +78,7 @@ func (d *daemon) registerIPC(srv *ipc.Server) {
 		f.UnreadOnly, _ = p["unread"].(bool)
 		f.Starred, _ = p["starred"].(bool)
 		f.InboxOnly, _ = p["inbox"].(bool)
+		f.WithFolderUnread, _ = p["folderUnread"].(bool)
 		f.ArchivedOnly, _ = p["archived"].(bool)
 		f.SentOnly, _ = p["sent"].(bool)
 		f.SnoozedOnly, _ = p["snoozed"].(bool)

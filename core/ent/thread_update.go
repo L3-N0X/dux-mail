@@ -175,6 +175,20 @@ func (_u *ThreadUpdate) AppendLabels(v []string) *ThreadUpdate {
 	return _u
 }
 
+// SetFolderArrival sets the "folder_arrival" field.
+func (_u *ThreadUpdate) SetFolderArrival(v bool) *ThreadUpdate {
+	_u.mutation.SetFolderArrival(v)
+	return _u
+}
+
+// SetNillableFolderArrival sets the "folder_arrival" field if the given value is not nil.
+func (_u *ThreadUpdate) SetNillableFolderArrival(v *bool) *ThreadUpdate {
+	if v != nil {
+		_u.SetFolderArrival(*v)
+	}
+	return _u
+}
+
 // SetSnoozedUntil sets the "snoozed_until" field.
 func (_u *ThreadUpdate) SetSnoozedUntil(v time.Time) *ThreadUpdate {
 	_u.mutation.SetSnoozedUntil(v)
@@ -417,6 +431,9 @@ func (_u *ThreadUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 		_spec.AddModifier(func(u *sql.UpdateBuilder) {
 			sqljson.Append(u, thread.FieldLabels, value)
 		})
+	}
+	if value, ok := _u.mutation.FolderArrival(); ok {
+		_spec.SetField(thread.FieldFolderArrival, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.SnoozedUntil(); ok {
 		_spec.SetField(thread.FieldSnoozedUntil, field.TypeTime, value)
@@ -677,6 +694,20 @@ func (_u *ThreadUpdateOne) SetLabels(v []string) *ThreadUpdateOne {
 // AppendLabels appends value to the "labels" field.
 func (_u *ThreadUpdateOne) AppendLabels(v []string) *ThreadUpdateOne {
 	_u.mutation.AppendLabels(v)
+	return _u
+}
+
+// SetFolderArrival sets the "folder_arrival" field.
+func (_u *ThreadUpdateOne) SetFolderArrival(v bool) *ThreadUpdateOne {
+	_u.mutation.SetFolderArrival(v)
+	return _u
+}
+
+// SetNillableFolderArrival sets the "folder_arrival" field if the given value is not nil.
+func (_u *ThreadUpdateOne) SetNillableFolderArrival(v *bool) *ThreadUpdateOne {
+	if v != nil {
+		_u.SetFolderArrival(*v)
+	}
 	return _u
 }
 
@@ -952,6 +983,9 @@ func (_u *ThreadUpdateOne) sqlSave(ctx context.Context) (_node *Thread, err erro
 		_spec.AddModifier(func(u *sql.UpdateBuilder) {
 			sqljson.Append(u, thread.FieldLabels, value)
 		})
+	}
+	if value, ok := _u.mutation.FolderArrival(); ok {
+		_spec.SetField(thread.FieldFolderArrival, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.SnoozedUntil(); ok {
 		_spec.SetField(thread.FieldSnoozedUntil, field.TypeTime, value)
