@@ -13,6 +13,7 @@ All notable changes to **Dux Mail** (`dux-mail`, formerly **DankMail** — `dmai
 - **In-place changes:** update a password or token (Settings → Accounts → key icon, or `dmail account jmap-credentials`), and change push transport, sync limit, custom CA, webmail link and mailbox overrides (Settings → Accounts → tune icon, or `dmail account jmap-config`, which also adds `--inbox-mailbox`).
 
 ### Fixed — JMAP Robustness (pre-release review)
+- New unread mail that a server-side filter (e.g. Sieve) files straight into a folder now sends a desktop notification and shows up in the Dux Shell plugin's badge and popout. Previously only Inbox mail did.
 - A failed draft save (for example over quota) no longer deletes the server copy of the previous draft. The old draft is now destroyed in a separate request, only after the new one was imported.
 - Changing a JMAP password/token or re-authorizing OAuth no longer drops the account's monitored labels (or any other non-JMAP setting in the account config).
 - A WebSocket-only server with revoked credentials now reports a sign-in error instead of retrying push forever. WebSocket dials also stop immediately on shutdown or reload.

@@ -72,6 +72,9 @@ roles on its mailboxes. Monitored labels are kept when these settings change.
   skipped.
 - **Push:** new mail arrives through EventSource or WebSocket push. A revoked password or
   token is reported as a sign-in problem instead of being retried in the background.
+- **Notifications:** new Inbox mail notifies, and so does new unread mail that a server filter
+  (e.g. Sieve) files straight into a folder. Mail filed into Archive, Junk or Trash, or marked
+  read by the filter, stays silent.
 - **Labels:** custom mailboxes appear as labels. Deleting a label never deletes mail.
 - **Drafts:** drafts sync both ways and keep the sending alias they were written from. If a
   save fails on the server (for example over quota), the previous server copy of the draft is

@@ -32,6 +32,8 @@ const (
 	FieldInInbox = "in_inbox"
 	// FieldLabels holds the string denoting the labels field in the database.
 	FieldLabels = "labels"
+	// FieldFolderArrival holds the string denoting the folder_arrival field in the database.
+	FieldFolderArrival = "folder_arrival"
 	// FieldSnoozedUntil holds the string denoting the snoozed_until field in the database.
 	FieldSnoozedUntil = "snoozed_until"
 	// FieldMessageCount holds the string denoting the message_count field in the database.
@@ -77,6 +79,7 @@ var Columns = []string{
 	FieldStarred,
 	FieldInInbox,
 	FieldLabels,
+	FieldFolderArrival,
 	FieldSnoozedUntil,
 	FieldMessageCount,
 	FieldHasAttachments,
@@ -120,6 +123,8 @@ var (
 	DefaultInInbox bool
 	// DefaultLabels holds the default value on creation for the "labels" field.
 	DefaultLabels []string
+	// DefaultFolderArrival holds the default value on creation for the "folder_arrival" field.
+	DefaultFolderArrival bool
 	// DefaultMessageCount holds the default value on creation for the "message_count" field.
 	DefaultMessageCount int
 	// DefaultHasAttachments holds the default value on creation for the "has_attachments" field.
@@ -174,6 +179,11 @@ func ByStarred(opts ...sql.OrderTermOption) OrderOption {
 // ByInInbox orders the results by the in_inbox field.
 func ByInInbox(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldInInbox, opts...).ToFunc()
+}
+
+// ByFolderArrival orders the results by the folder_arrival field.
+func ByFolderArrival(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFolderArrival, opts...).ToFunc()
 }
 
 // BySnoozedUntil orders the results by the snoozed_until field.

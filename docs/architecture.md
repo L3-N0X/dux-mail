@@ -81,7 +81,8 @@ D-Bus `org.freedesktop.Notifications` with inline actions (archive,
 mark read, open in web, snooze) when the server supports them;
 `notify-send` fallback. `NotifyRule`s per account + label decide sound,
 urgency, or silent counter-only updates (default: INBOX notifies,
-other monitored labels are silent). DND windows accumulate
+and so does new unread JMAP mail that a server filter filed straight into a
+folder; other monitored labels are silent). DND windows accumulate
 notifications and emit a summary on exit. Unread counts are exposed over
 IPC for bars/widgets and drawn as a tray badge.
 

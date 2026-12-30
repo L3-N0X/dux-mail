@@ -124,13 +124,18 @@ type MessageDelta struct {
 	RFC822MessageID string // Message-ID header, for deep links and reply threading
 	// IsSent marks the user's own copy of an outgoing message: stored
 	// like any other message but never treated as an arrival.
-	IsSent   bool
-	From     string
-	To       []string
-	Cc       []string
-	Date     int64 // unix seconds
-	Snippet  string
-	BodyText string // plain text, already truncated by the provider to the configured cap
+	IsSent bool
+	// FolderDelivery marks a brand-new unread message that the server
+	// delivered straight into a user folder (e.g. by a Sieve filter),
+	// never touching the inbox. It notifies like inbox mail. Providers must
+	// not set it for old mail that was merely moved, flagged or browsed.
+	FolderDelivery bool
+	From           string
+	To             []string
+	Cc             []string
+	Date           int64 // unix seconds
+	Snippet        string
+	BodyText       string // plain text, already truncated by the provider to the configured cap
 	// Attachments carries metadata only — never content.
 	Attachments []AttachmentMeta
 	// ReplyHeaders holds the minimal headers needed to build a threaded

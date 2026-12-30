@@ -251,6 +251,7 @@ var (
 		{Name: "starred", Type: field.TypeBool, Default: false},
 		{Name: "in_inbox", Type: field.TypeBool, Default: true},
 		{Name: "labels", Type: field.TypeJSON},
+		{Name: "folder_arrival", Type: field.TypeBool, Default: false},
 		{Name: "snoozed_until", Type: field.TypeTime, Nullable: true},
 		{Name: "message_count", Type: field.TypeInt, Default: 0},
 		{Name: "has_attachments", Type: field.TypeBool, Default: false},
@@ -266,7 +267,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "threads_accounts_threads",
-				Columns:    []*schema.Column{ThreadsColumns[16]},
+				Columns:    []*schema.Column{ThreadsColumns[17]},
 				RefColumns: []*schema.Column{AccountsColumns[0]},
 				OnDelete:   schema.Cascade,
 			},
@@ -275,7 +276,7 @@ var (
 			{
 				Name:    "thread_provider_thread_id_account_threads",
 				Unique:  true,
-				Columns: []*schema.Column{ThreadsColumns[1], ThreadsColumns[16]},
+				Columns: []*schema.Column{ThreadsColumns[1], ThreadsColumns[17]},
 			},
 			{
 				Name:    "thread_last_message_at",
@@ -285,17 +286,17 @@ var (
 			{
 				Name:    "thread_snoozed_until",
 				Unique:  false,
-				Columns: []*schema.Column{ThreadsColumns[11]},
+				Columns: []*schema.Column{ThreadsColumns[12]},
 			},
 			{
 				Name:    "thread_in_inbox_snoozed_until_last_message_at",
 				Unique:  false,
-				Columns: []*schema.Column{ThreadsColumns[9], ThreadsColumns[11], ThreadsColumns[4]},
+				Columns: []*schema.Column{ThreadsColumns[9], ThreadsColumns[12], ThreadsColumns[4]},
 			},
 			{
 				Name:    "thread_last_sent_at",
 				Unique:  false,
-				Columns: []*schema.Column{ThreadsColumns[15]},
+				Columns: []*schema.Column{ThreadsColumns[16]},
 			},
 		},
 	}

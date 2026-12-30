@@ -23,6 +23,9 @@ type ThreadFilter struct {
 	UnreadOnly bool
 	Starred    bool
 	InboxOnly  bool
+	// WithFolderUnread widens InboxOnly with unread threads that a
+	// server-side filter delivered straight into a folder.
+	WithFolderUnread bool
 	// ArchivedOnly selects cached mail outside the inbox, excluding spam,
 	// trash, drafts and snoozed threads.
 	ArchivedOnly bool
@@ -94,7 +97,11 @@ func (r *Repo) ListThreads(ctx context.Context, f ThreadFilter) ([]models.Thread
 		q = q.Where(thread.StarredEQ(true))
 	}
 	if f.InboxOnly {
-		q = q.Where(thread.InInboxEQ(true))
+		if f.WithFolderUnread {
+			q = q.Where(thread.Or(thread.InInboxEQ(true), folderUnread()))
+		} else {
+			q = q.Where(thread.InInboxEQ(true))
+		}
 	}
 	if f.Label != "" {
 		q = q.Where(func(s *sql.Selector) {
@@ -207,6 +214,29 @@ func (r *Repo) UnreadCount(ctx context.Context, accountID *uuid.UUID) (int, erro
 	return q.Count(ctx)
 }
 
+// folderUnread matches unread threads that arrived directly in a user
+// folder and still live in one (not since archived, trashed or marked spam).
+func folderUnread() predicate.Thread {
+	return thread.And(
+		thread.UnreadEQ(true),
+		thread.InInboxEQ(false),
+		thread.FolderArrivalEQ(true),
+		func(s *sql.Selector) {
+			// Labels cover the whole thread, so one trashed message must
+			// not hide a new one: look for any label besides spam/trash.
+			s.Where(sql.ExprP("EXISTS (SELECT 1 FROM json_each(" + s.C(thread.FieldLabels) + ") WHERE value NOT IN ('SPAM', 'TRASH'))"))
+		},
+	)
+}
+
+// FolderUnreadCount counts the account's unread mail that was delivered
+// straight into folders; UnreadCount does not include it.
+func (r *Repo) FolderUnreadCount(ctx context.Context, accountID uuid.UUID) (int, error) {
+	return r.client.Thread.Query().
+		Where(folderUnread(), thread.SnoozedUntilIsNil(), thread.HasAccountWith(account.IDEQ(accountID))).
+		Count(ctx)
+}
+
 // Accounts returns all accounts with their unread counters.
 func (r *Repo) Accounts(ctx context.Context) ([]models.AccountView, error) {
 	rows, err := r.client.Account.Query().Order(ent.Asc(account.FieldCreatedAt)).All(ctx)
@@ -216,6 +246,10 @@ func (r *Repo) Accounts(ctx context.Context) ([]models.AccountView, error) {
 	out := make([]models.AccountView, 0, len(rows))
 	for _, a := range rows {
 		unread, err := r.UnreadCount(ctx, &a.ID)
+		if err != nil {
+			return nil, err
+		}
+		inFolders, err := r.FolderUnreadCount(ctx, a.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -237,6 +271,7 @@ func (r *Repo) Accounts(ctx context.Context) ([]models.AccountView, error) {
 			LastError:    a.LastError,
 			LastSyncAt:   a.LastSyncAt,
 			Unread:       unread,
+			FolderUnread: inFolders,
 			Capabilities: []string{},
 			JMAP:         jmapView,
 		})

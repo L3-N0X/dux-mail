@@ -67,6 +67,10 @@ func open(ctx context.Context, dsn string) (*ent.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := addFolderArrival(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate folder arrival: %w", err)
+	}
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	client := ent.NewClient(ent.Driver(drv))
 	if err := client.Schema.Create(ctx); err != nil {
@@ -82,6 +86,23 @@ func open(ctx context.Context, dsn string) (*ent.Client, error) {
 		return nil, fmt.Errorf("migrate denorm: %w", err)
 	}
 	return client, nil
+}
+
+// addFolderArrival adds threads.folder_arrival to an existing database before
+// ent's auto-migration sees it missing. Ent would rebuild the threads table,
+// which SQLite refuses while the denormalization triggers reference it.
+func addFolderArrival(ctx context.Context, db *sql.DB) error {
+	var columns, present int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*), count(CASE WHEN name = 'folder_arrival' THEN 1 END) FROM pragma_table_info('threads')",
+	).Scan(&columns, &present); err != nil {
+		return err
+	}
+	if columns == 0 || present > 0 {
+		return nil // fresh database, or already migrated
+	}
+	_, err := db.ExecContext(ctx, "ALTER TABLE threads ADD COLUMN folder_arrival bool NOT NULL DEFAULT (false)")
+	return err
 }
 
 // Repo is the domain-facing handle. Query/mutation methods are organized

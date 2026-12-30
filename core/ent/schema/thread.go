@@ -29,6 +29,11 @@ func (Thread) Fields() []ent.Field {
 		field.Bool("starred").Default(false),
 		field.Bool("in_inbox").Default(true),
 		field.JSON("labels", []string{}).Default([]string{}),
+		// New mail was delivered straight into a folder (server-side
+		// filter), bypassing the inbox. Separates mail that just arrived
+		// from old folder mail cached by browsing, so only the former
+		// feeds the unread badge.
+		field.Bool("folder_arrival").Default(false),
 		// Local snooze deadline. Snooze is simulated: archived now, woken
 		// by the daemon scheduler when this time passes. Null = not snoozed.
 		field.Time("snoozed_until").Optional().Nillable(),

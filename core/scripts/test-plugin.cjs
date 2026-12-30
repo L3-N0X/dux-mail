@@ -24,6 +24,7 @@ function rig() {
     });
     for (const name of [
         'clearConnectionState',
+        'unreadOf',
         'handleResponse',
         'accountEmailOf',
         'decodeBase64Utf8',
@@ -55,6 +56,11 @@ test('an IPC error preserves the list and explains the failure', () => {
     assert.ok(!r.requestError.includes('private diagnostic'));
     r.handleResponse({id: 3, error: {message: 'sync failed'}});
     assert.equal(r.syncing, false);
+});
+test('the badge includes unread mail filed into folders', () => {
+    const r = rig();
+    r.handleResponse({id: 1, result: {unread: 2, folderUnread: 3}}); assert.equal(r.unread, 5);
+    r.handleResponse({id: 1, result: {unread: 2}}); assert.equal(r.unread, 2);
 });
 test('only the latest mailbox request may update the list', () => {
     const r = rig(); r._threadsReqId = 5;

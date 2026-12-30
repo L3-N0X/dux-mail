@@ -58,6 +58,8 @@ type ThreadState struct {
 	Starred      bool       `json:"starred"`
 	InInbox      bool       `json:"inInbox"`
 	SnoozedUntil *time.Time `json:"snoozedUntil,omitempty"`
+	// FolderArrival is cleared by trash/spam; restored on revert.
+	FolderArrival bool `json:"folderArrival,omitempty"`
 }
 
 // SnoozePayload parameterizes snooze and snooze_wake ops.

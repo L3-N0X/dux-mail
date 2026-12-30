@@ -133,6 +133,20 @@ func (_c *ThreadCreate) SetLabels(v []string) *ThreadCreate {
 	return _c
 }
 
+// SetFolderArrival sets the "folder_arrival" field.
+func (_c *ThreadCreate) SetFolderArrival(v bool) *ThreadCreate {
+	_c.mutation.SetFolderArrival(v)
+	return _c
+}
+
+// SetNillableFolderArrival sets the "folder_arrival" field if the given value is not nil.
+func (_c *ThreadCreate) SetNillableFolderArrival(v *bool) *ThreadCreate {
+	if v != nil {
+		_c.SetFolderArrival(*v)
+	}
+	return _c
+}
+
 // SetSnoozedUntil sets the "snoozed_until" field.
 func (_c *ThreadCreate) SetSnoozedUntil(v time.Time) *ThreadCreate {
 	_c.mutation.SetSnoozedUntil(v)
@@ -292,6 +306,10 @@ func (_c *ThreadCreate) defaults() {
 		v := thread.DefaultLabels
 		_c.mutation.SetLabels(v)
 	}
+	if _, ok := _c.mutation.FolderArrival(); !ok {
+		v := thread.DefaultFolderArrival
+		_c.mutation.SetFolderArrival(v)
+	}
 	if _, ok := _c.mutation.MessageCount(); !ok {
 		v := thread.DefaultMessageCount
 		_c.mutation.SetMessageCount(v)
@@ -334,6 +352,9 @@ func (_c *ThreadCreate) check() error {
 	}
 	if _, ok := _c.mutation.Labels(); !ok {
 		return &ValidationError{Name: "labels", err: errors.New(`ent: missing required field "Thread.labels"`)}
+	}
+	if _, ok := _c.mutation.FolderArrival(); !ok {
+		return &ValidationError{Name: "folder_arrival", err: errors.New(`ent: missing required field "Thread.folder_arrival"`)}
 	}
 	if _, ok := _c.mutation.MessageCount(); !ok {
 		return &ValidationError{Name: "message_count", err: errors.New(`ent: missing required field "Thread.message_count"`)}
@@ -413,6 +434,10 @@ func (_c *ThreadCreate) createSpec() (*Thread, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Labels(); ok {
 		_spec.SetField(thread.FieldLabels, field.TypeJSON, value)
 		_node.Labels = value
+	}
+	if value, ok := _c.mutation.FolderArrival(); ok {
+		_spec.SetField(thread.FieldFolderArrival, field.TypeBool, value)
+		_node.FolderArrival = value
 	}
 	if value, ok := _c.mutation.SnoozedUntil(); ok {
 		_spec.SetField(thread.FieldSnoozedUntil, field.TypeTime, value)
@@ -642,6 +667,18 @@ func (u *ThreadUpsert) SetLabels(v []string) *ThreadUpsert {
 // UpdateLabels sets the "labels" field to the value that was provided on create.
 func (u *ThreadUpsert) UpdateLabels() *ThreadUpsert {
 	u.SetExcluded(thread.FieldLabels)
+	return u
+}
+
+// SetFolderArrival sets the "folder_arrival" field.
+func (u *ThreadUpsert) SetFolderArrival(v bool) *ThreadUpsert {
+	u.Set(thread.FieldFolderArrival, v)
+	return u
+}
+
+// UpdateFolderArrival sets the "folder_arrival" field to the value that was provided on create.
+func (u *ThreadUpsert) UpdateFolderArrival() *ThreadUpsert {
+	u.SetExcluded(thread.FieldFolderArrival)
 	return u
 }
 
@@ -907,6 +944,20 @@ func (u *ThreadUpsertOne) SetLabels(v []string) *ThreadUpsertOne {
 func (u *ThreadUpsertOne) UpdateLabels() *ThreadUpsertOne {
 	return u.Update(func(s *ThreadUpsert) {
 		s.UpdateLabels()
+	})
+}
+
+// SetFolderArrival sets the "folder_arrival" field.
+func (u *ThreadUpsertOne) SetFolderArrival(v bool) *ThreadUpsertOne {
+	return u.Update(func(s *ThreadUpsert) {
+		s.SetFolderArrival(v)
+	})
+}
+
+// UpdateFolderArrival sets the "folder_arrival" field to the value that was provided on create.
+func (u *ThreadUpsertOne) UpdateFolderArrival() *ThreadUpsertOne {
+	return u.Update(func(s *ThreadUpsert) {
+		s.UpdateFolderArrival()
 	})
 }
 
@@ -1349,6 +1400,20 @@ func (u *ThreadUpsertBulk) SetLabels(v []string) *ThreadUpsertBulk {
 func (u *ThreadUpsertBulk) UpdateLabels() *ThreadUpsertBulk {
 	return u.Update(func(s *ThreadUpsert) {
 		s.UpdateLabels()
+	})
+}
+
+// SetFolderArrival sets the "folder_arrival" field.
+func (u *ThreadUpsertBulk) SetFolderArrival(v bool) *ThreadUpsertBulk {
+	return u.Update(func(s *ThreadUpsert) {
+		s.SetFolderArrival(v)
+	})
+}
+
+// UpdateFolderArrival sets the "folder_arrival" field to the value that was provided on create.
+func (u *ThreadUpsertBulk) UpdateFolderArrival() *ThreadUpsertBulk {
+	return u.Update(func(s *ThreadUpsert) {
+		s.UpdateFolderArrival()
 	})
 }
 
